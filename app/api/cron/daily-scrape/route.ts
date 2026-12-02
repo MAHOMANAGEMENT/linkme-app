@@ -12,8 +12,14 @@ export const maxDuration = 300
 /** Stop starting new batches once this much of the window is gone. */
 const TIME_BUDGET_MS = 240_000
 
-/** Accounts per run; whatever is left over is picked up by the next run. */
-const MAX_ACCOUNTS_PER_RUN = 45
+/**
+ * Accounts per run; whatever is left over is picked up by the next run.
+ *
+ * The job runs twice a day (vercel.json) and each profile is billed, so one run
+ * is sized to cover the whole roster: a batch of 15 takes roughly 15-30s, which
+ * puts 90 accounts well inside the time budget above.
+ */
+const MAX_ACCOUNTS_PER_RUN = 90
 
 // GET /api/cron/daily-scrape — protected by CRON_SECRET.
 //

@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/cron/daily-scrape",
-      "schedule": "0 */4 * * *"
+      "schedule": "0 4,16 * * *"
     },
     {
       "path": "/api/cron/reel-views",

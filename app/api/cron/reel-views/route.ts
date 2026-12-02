@@ -1,0 +1,61 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createServerSupabaseClient } from '@/lib/supabase'
+import { scrapeAndSaveReels } from '@/lib/reels'
+import { verifyCronSecret } from '@/lib/auth'
+
+// Each Apify run is synchronous, so take the longest window Vercel allows.
+export const maxDuration = 300
+
+/** Stop starting new Apify runs once this much of the window is gone. */
+const TIME_BUDGET_MS = 200_000
+
+/**
+ * Statuses the profile scrape records for accounts Instagram does not serve.
+ * Asking for their reels returns nothing and still costs a request.
+ */
+const UNREACHABLE = new Set(['removed', 'private', 'restricted'])
+
+// GET /api/cron/reel-views — protected by CRON_SECRET.
+//
+// Once a day: fetch the view counts of each reachable account's recent reels
+// (see lib/reels.ts for why the profile scrape cannot do this) and store both
+// the current totals and one row per reel per day.
+export async function GET(req: NextRequest) {
+  if (!verifyCronSecret(req)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  const startedAt = Date.now()
+  const supabase = createServerSupabaseClient()
+
+  const { data: accounts, error } = await supabase
+    .from('social_accounts')
+    .select('id, username, status')
+    .eq('is_active', true)
+    .eq('platform', 'instagram')
+
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+
+  const reachable = (accounts ?? []).filter(a => !UNREACHABLE.has(a.status ?? ''))
+  if (reachable.length === 0) {
+    return NextResponse.json({ message: 'No reachable Instagram accounts', results: [] })
+  }
+
+  const { results, skipped, dailySaved, dailyError } = await scrapeAndSaveReels(
+    reachable.map(a => ({ id: a.id, username: a.username })),
+    { deadlineMs: startedAt + TIME_BUDGET_MS },
+  )
+
+  const errors = results.filter(r => r.status === 'error')
+  return NextResponse.json({
+    message: `Reel views for ${results.length - errors.length} of ${reachable.length} accounts`,
+    accounts: reachable.length,
+    reels: results.reduce((sum, r) => sum + r.reels, 0),
+    errors: errors.length,
+    skipped,
+    dailySaved,
+    dailyError,
+    elapsedMs: Date.now() - startedAt,
+    results: results.map(r => ({ username: r.username, status: r.status, reels: r.reels, views: r.views, error: r.error })),
+  })
+}

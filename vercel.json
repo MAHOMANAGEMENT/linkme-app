@@ -5,6 +5,10 @@
       "schedule": "0 */4 * * *"
     },
     {
+      "path": "/api/cron/reel-views",
+      "schedule": "10 5 * * *"
+    },
+    {
       "path": "/api/cron/infloww-links",
       "schedule": "30 4 * * *"
     },

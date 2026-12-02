@@ -21,7 +21,7 @@ const BATCH_SIZE = 15 // Max usernames per Apify call to avoid timeout
  * older payloads used unix seconds. This accepted numbers only, so every post
  * landed with a NULL post_timestamp — handle both, and milliseconds too.
  */
-function safeTimestamp(ts: unknown): string | null {
+export function safeTimestamp(ts: unknown): string | null {
   if (ts == null) return null
   try {
     let d: Date
@@ -461,6 +461,52 @@ function bioLink(profile: any): string | null {
 }
 
 /**
+ * Rows for `social_posts` from a profile scrape's `latestPosts`.
+ *
+ * Instagram stopped handing the profile scraper a view count, so most posts
+ * arrive without `videoViewCount`. Writing 0 for those would overwrite the real
+ * count stored by the reel scraper (lib/reels.ts) every four hours. Posts
+ * without a view count therefore go in a second group whose rows omit the view
+ * columns entirely: an upsert only touches the columns it is given, so the
+ * stored views survive, and a brand-new post still starts at the column
+ * default of 0.
+ */
+export function profilePostRows(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  posts: any[],
+  socialAccountId: string,
+  nowIso: string,
+): { withViews: Record<string, unknown>[]; withoutViews: Record<string, unknown>[] } {
+  const withViews: Record<string, unknown>[] = []
+  const withoutViews: Record<string, unknown>[] = []
+
+  for (const post of posts ?? []) {
+    if (!post?.shortCode) continue
+    const base = {
+      social_account_id: socialAccountId,
+      post_short_code: post.shortCode,
+      post_type: post.type ?? null,
+      caption: (post.caption ?? '').slice(0, 2000),
+      display_url: post.displayUrl ?? null,
+      post_timestamp: safeTimestamp(post.timestamp),
+      likes_count: post.likesCount ?? 0,
+      comments_count: post.commentsCount ?? 0,
+      last_seen_at: nowIso,
+      last_likes: post.likesCount ?? 0,
+      last_comments: post.commentsCount ?? 0,
+    }
+    const views = post.videoViewCount
+    if (typeof views === 'number' && Number.isFinite(views) && views > 0) {
+      withViews.push({ ...base, video_view_count: views, last_views: views })
+    } else {
+      withoutViews.push(base)
+    }
+  }
+
+  return { withViews, withoutViews }
+}
+
+/**
  * Persist one scraped account: snapshot row, cached avatar, and its posts.
  *
  * Shared by the batch walk and the single-account admin scrape. Those two had
@@ -502,31 +548,15 @@ export async function saveScrapedAccount(
     if (stored) await refreshCreatorAvatar(account.creator_id)
   }
 
-  // One batched upsert rather than a round trip per post.
+  // One batched upsert per column shape rather than a round trip per post.
   const posts: any[] = scraped.raw_data?.latestPosts ?? []
-  const now = new Date().toISOString()
-  const postRows = posts
-    .filter(p => p.shortCode)
-    .map(post => ({
-      social_account_id: account.id,
-      post_short_code: post.shortCode,
-      post_type: post.type ?? null,
-      caption: (post.caption ?? '').slice(0, 2000),
-      display_url: post.displayUrl ?? null,
-      post_timestamp: safeTimestamp(post.timestamp),
-      video_view_count: post.videoViewCount ?? 0,
-      likes_count: post.likesCount ?? 0,
-      comments_count: post.commentsCount ?? 0,
-      last_seen_at: now,
-      last_views: post.videoViewCount ?? 0,
-      last_likes: post.likesCount ?? 0,
-      last_comments: post.commentsCount ?? 0,
-    }))
+  const { withViews, withoutViews } = profilePostRows(posts, account.id, new Date().toISOString())
 
-  if (postRows.length > 0) {
+  for (const rows of [withViews, withoutViews]) {
+    if (rows.length === 0) continue
     const { error } = await supabase
       .from('social_posts')
-      .upsert(postRows, { onConflict: 'social_account_id,post_short_code' })
+      .upsert(rows, { onConflict: 'social_account_id,post_short_code' })
     if (error) return error.message
   }
 

@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { requireUser, requireCreatorAccess, guardResponse } from '@/lib/auth'
 import { scrapeAndSaveAll } from '@/lib/scraper'
+import { scrapeAndSaveReels } from '@/lib/reels'
 
 // POST /api/admin/scrape
 // Body: { social_account_id: string } — scrapes that one account
 // Or:   { creator_id: string }        — scrapes ALL active accounts for that creator (batched)
+// Add   { reels: true }               — fetch reel view counts instead of the profile (lib/reels.ts)
 export async function POST(req: NextRequest) {
   const base = await requireUser()
   if (!base.ok) return guardResponse(base)
@@ -54,6 +56,13 @@ export async function POST(req: NextRequest) {
     .in('id', accountIds)
 
   if (fetchError) return NextResponse.json({ error: fetchError.message }, { status: 400 })
+
+  // Reel views come from a different (per-reel billed) source than the profile.
+  if (body.reels === true) {
+    const igAccounts = accounts.filter(a => a.platform === 'instagram')
+    const reels = await scrapeAndSaveReels(igAccounts.map(a => ({ id: a.id, username: a.username })))
+    return NextResponse.json(reels)
+  }
 
   // One path for one account or many: the batch walk already records account
   // status, caches avatars (including for restricted profiles) and saves posts.

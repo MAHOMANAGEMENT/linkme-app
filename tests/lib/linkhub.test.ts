@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildLinkhubRows, linkhubPageKey } from '@/lib/linkhub'
+import { buildLinkhubRows, linkhubPageKey, linkhubWindow } from '@/lib/linkhub'
 
 const NOW = '2026-12-03T05:50:00.000Z'
 
@@ -115,5 +115,23 @@ describe('buildLinkhubRows', () => {
   it('handles an empty or malformed response', () => {
     expect(buildLinkhubRows({}, NOW)).toEqual({ pages: [], daily: [] })
     expect(buildLinkhubRows(null, NOW)).toEqual({ pages: [], daily: [] })
+  })
+})
+
+describe('linkhubWindow', () => {
+  const now = new Date('2026-12-03T05:50:00.000Z')
+
+  it('takes the full 92 days while nothing or only a short history is stored', () => {
+    expect(linkhubWindow(now, { oldest: null, newest: null })).toEqual({ from: '2026-09-03', to: '2026-12-03' })
+    expect(linkhubWindow(now, { oldest: '2026-11-04', newest: '2026-12-03' })).toEqual({ from: '2026-09-03', to: '2026-12-03' })
+  })
+
+  it('re-reads the last week once the history is long enough', () => {
+    expect(linkhubWindow(now, { oldest: '2026-09-03', newest: '2026-12-02' })).toEqual({ from: '2026-11-26', to: '2026-12-03' })
+  })
+
+  it('reaches back to the newest stored day after missed runs, never past 92 days', () => {
+    expect(linkhubWindow(now, { oldest: '2026-06-01', newest: '2026-11-10' })).toEqual({ from: '2026-11-10', to: '2026-12-03' })
+    expect(linkhubWindow(now, { oldest: '2026-01-01', newest: '2026-07-01' })).toEqual({ from: '2026-09-03', to: '2026-12-03' })
   })
 })

@@ -38,51 +38,46 @@ export async function GET() {
   if (!key) return NextResponse.json({ error: 'LINKHUB_API_KEY is not set' }, { status: 500 })
 
   const auths: Record<string, Record<string, string>> = {
-    bearer: { Authorization: `Bearer ${key}` },
     'x-api-key': { 'x-api-key': key },
+    bearer: { Authorization: `Bearer ${key}` },
+    'authorization-raw': { Authorization: key },
+    'api-key': { 'api-key': key },
+    apikey: { apikey: key },
+    'x-linkhub-key': { 'x-linkhub-key': key },
+    'x-api-token': { 'x-api-token': key },
   }
-  const queries = ['', '?range=yesterday', '?range=7d', '?range=30d', '?from=2026-12-01&to=2026-12-02', '?days=2']
+  const paths = ['/api/stats', '/api/stats/pages', '/api/admin/stats', '/api/admin/pages']
+  const queries = ['', '?range=yesterday', '?range=30d']
 
   const results: unknown[] = []
   let working: string | null = null
 
-  for (const [authName, headers] of Object.entries(auths)) {
-    if (working && working !== authName) break
-    for (const query of queries) {
-      if (!working && query !== '') continue // find the auth style first
+  const ask = async (path: string, authName: string, query: string) => {
+    try {
+      const res = await fetch(`${BASE}${path}${query}`, { headers: auths[authName], cache: 'no-store' })
+      const text = await res.text()
+      let body: unknown
       try {
-        const res = await fetch(`${BASE}/api/stats${query}`, { headers, cache: 'no-store' })
-        const text = await res.text()
-        let body: unknown
-        try {
-          body = shape(JSON.parse(text))
-        } catch {
-          body = text.slice(0, 200)
-        }
-        results.push({ auth: authName, query, status: res.status, bytes: text.length, body })
-        if (res.ok && !working) {
-          working = authName
-        }
-      } catch (err) {
-        results.push({ auth: authName, query, error: err instanceof Error ? err.message : String(err) })
+        body = shape(JSON.parse(text))
+      } catch {
+        body = text.slice(0, 120)
       }
+      results.push({ path, auth: authName, query, status: res.status, bytes: text.length, body: res.ok ? body : undefined, err: res.ok ? undefined : body })
+      return res.ok
+    } catch (err) {
+      results.push({ path, auth: authName, query, error: err instanceof Error ? err.message : String(err) })
+      return false
     }
-    // Once an auth style works, run the remaining queries with it.
-    if (working === authName) {
-      for (const query of queries.slice(1)) {
-        try {
-          const res = await fetch(`${BASE}/api/stats${query}`, { headers, cache: 'no-store' })
-          const text = await res.text()
-          let body: unknown
-          try {
-            body = shape(JSON.parse(text))
-          } catch {
-            body = text.slice(0, 200)
-          }
-          results.push({ auth: authName, query, status: res.status, bytes: text.length, body })
-        } catch (err) {
-          results.push({ auth: authName, query, error: err instanceof Error ? err.message : String(err) })
-        }
+  }
+
+  // Which header and path does the key open?
+  for (const path of paths) {
+    for (const authName of Object.keys(auths)) {
+      if (await ask(path, authName, '')) {
+        working = working ?? `${authName} ${path}`
+        // Then see what the range parameter does on that path.
+        for (const query of queries.slice(1)) await ask(path, authName, query)
+        break
       }
     }
   }

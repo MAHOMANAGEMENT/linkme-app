@@ -26,6 +26,7 @@
  */
 
 import { createServerSupabaseClient } from '@/lib/supabase'
+import { detectReachDrops, type ReachCheck, type ReachDrop } from '@/lib/funnel-alerts'
 
 // ── Inputs ──────────────────────────────────────────────────────────────────
 
@@ -96,6 +97,11 @@ export interface CreatorDailyRow {
   creator_id: string
   date: string
   new_subs: number | null
+}
+
+export interface PostRow {
+  social_account_id: string
+  post_timestamp: string | null
 }
 
 // ── Page → account ──────────────────────────────────────────────────────────
@@ -273,6 +279,8 @@ export interface FunnelAccount {
   clicks: Series
   of_clicks: Series
   subs: Series
+  /** Posts published per day. null when Instagram does not show the account's posts. */
+  posts: Series
 }
 
 export interface FunnelCreator {
@@ -304,6 +312,8 @@ export interface FunnelData {
   creators: FunnelCreator[]
   /** Pages with traffic in the window that no account owns. */
   unassigned: FunnelUnassignedPage[]
+  /** Accounts whose reach fell by half while they kept posting. */
+  alerts: ReachDrop[]
   generated_at: string
 }
 
@@ -324,6 +334,10 @@ export function buildFunnel(input: {
   viewsDaily: ViewsDailyRow[]
   linkDaily: LinkDailyRow[]
   creatorDaily: CreatorDailyRow[]
+  /** Posts with their publishing time, for output per day. */
+  posts?: PostRow[]
+  /** Saved answers to the shadowban question. */
+  checks?: ReachCheck[]
   /** Show pages with no creator at all (only for users who may see everything). */
   includeOrphans: boolean
   nowIso: string
@@ -368,6 +382,9 @@ export function buildFunnel(input: {
       clicks: empty(),
       of_clicks: empty(),
       subs: empty(),
+      // Only a fully readable account has a trustworthy post list: 0 on a day
+      // without a post, unknown for everything Instagram hides.
+      posts: a.status === 'ok' ? days.map(() => 0) : empty(),
     })
   }
 
@@ -470,6 +487,13 @@ export function buildFunnel(input: {
     if (row.infloww_clicks !== null && row.infloww_clicks !== undefined) add(account.of_clicks, i, num(row.infloww_clicks))
   }
 
+  for (const row of input.posts || []) {
+    const account = accounts.get(row.social_account_id)
+    if (!account || !row.post_timestamp || account.posts[0] === null) continue
+    const i = dayIndex.get(String(row.post_timestamp).slice(0, 10))
+    if (i !== undefined) add(account.posts, i, 1)
+  }
+
   for (const row of input.creatorDaily) {
     const i = dayIndex.get(row.date)
     const creator = creators.get(row.creator_id)
@@ -477,9 +501,11 @@ export function buildFunnel(input: {
     add(creator.total_subs, i, num(row.new_subs))
   }
 
+  const accountList = Array.from(accounts.values()).sort((a, b) => a.username.localeCompare(b.username))
   return {
     days,
-    accounts: Array.from(accounts.values()).sort((a, b) => a.username.localeCompare(b.username)),
+    accounts: accountList,
+    alerts: detectReachDrops(accountList, days, input.checks || []),
     creators: Array.from(creators.values()).sort((a, b) => a.name.localeCompare(b.name)),
     unassigned: Array.from(unassigned.values())
       .filter(p => p.visitors > 0)
@@ -528,7 +554,7 @@ export async function loadFunnel(opts: {
   const nowIso = now.toISOString()
 
   if (scope && scope.length === 0) {
-    return { days, accounts: [], creators: [], unassigned: [], generated_at: nowIso }
+    return { days, accounts: [], creators: [], unassigned: [], alerts: [], generated_at: nowIso }
   }
 
   const supabase = createServerSupabaseClient()
@@ -573,7 +599,33 @@ export async function loadFunnel(opts: {
   const linkIds = links.map(l => l.id)
   const creatorIds = creators.map(c => c.id)
 
-  const [pageDaily, viewsDaily, linkDaily, creatorDaily] = await Promise.all([
+  // Output per day only matters for the shadowban check's two windows.
+  const postsFrom = days[Math.max(0, days.length - 10)]
+  async function loadPosts(): Promise<PostRow[]> {
+    if (accountIds.length === 0) return []
+    return fetchAll<PostRow>((a, b) =>
+      supabase
+        .from('social_posts')
+        .select('social_account_id, post_timestamp')
+        .in('social_account_id', accountIds)
+        .gte('post_timestamp', `${postsFrom}T00:00:00Z`)
+        .order('post_timestamp')
+        .order('social_account_id')
+        .range(a, b),
+    )
+  }
+  // The answers table arrives with its own migration; without it, no answers.
+  async function loadChecks(): Promise<ReachCheck[]> {
+    if (accountIds.length === 0) return []
+    const { data, error } = await supabase
+      .from('reach_drop_checks')
+      .select('social_account_id, since, answer, answered_by_name, answered_at')
+      .in('social_account_id', accountIds)
+      .gte('since', shiftDay(postsFrom, -7))
+    return error ? [] : ((data || []) as ReachCheck[])
+  }
+
+  const [pageDaily, viewsDaily, linkDaily, creatorDaily, posts, checks] = await Promise.all([
     fetchAll<PageDailyRow>((a, b) =>
       supabase
         .from('link_page_daily')
@@ -624,6 +676,8 @@ export async function loadFunnel(opts: {
             .order('creator_id')
             .range(a, b),
         ),
+    loadPosts().catch(() => [] as PostRow[]),
+    loadChecks(),
   ])
 
   // slt.bio pages have no row in link_pages (its API reports traffic only), so
@@ -641,7 +695,7 @@ export async function loadFunnel(opts: {
 
   return buildFunnel({
     days, creators, accounts, links, pages, owners,
-    pageDaily, viewsDaily, linkDaily, creatorDaily,
+    pageDaily, viewsDaily, linkDaily, creatorDaily, posts, checks,
     includeOrphans: scope === null,
     nowIso,
   })

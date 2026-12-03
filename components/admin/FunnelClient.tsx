@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
 import { Card, Button, Spinner } from './ui'
 import FunnelDaily from './FunnelDaily'
+import FunnelAlerts from './FunnelAlerts'
 import type { FunnelData, FunnelAccount, FunnelUnassignedPage } from '@/lib/funnel'
 import type { DailyMetric } from '@/lib/funnel-daily'
 import {
@@ -609,6 +610,20 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
           </Button>
         </div>
       </div>
+
+      {data && (
+        <FunnelAlerts
+          data={data}
+          busy={busy}
+          onAnswer={(drop, answer) => post(
+            '/api/admin/funnel/reach-check',
+            // Keep answering the same question when the start day drifts by a day.
+            { social_account_id: drop.account_id, since: drop.check?.since ?? drop.since, answer },
+            'Answer saved',
+            `reach:${drop.account_id}`,
+          )}
+        />
+      )}
 
       {/* Totals */}
       {view === 'funnel' && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

@@ -207,12 +207,13 @@ describe('buildDailyRows', () => {
   const acc = (id: string, username: string, creator_id: string, manager: string | null, subs: (number | null)[], visitors: (number | null)[]) => ({
     id, username, platform: 'instagram', status: 'ok', manager, creator_id,
     link: null, pages: [], views: [null, null, null], visitors, clickers: [null, null, null], clicks: [null, null, null],
-    of_clicks: [null, null, null], subs,
+    of_clicks: [null, null, null], subs, posts: [null, null, null],
   })
   const data: FunnelData = {
     days: ['2026-11-30', '2026-12-01', '2026-12-02'],
     generated_at: '2026-12-03T06:00:00.000Z',
     unassigned: [],
+    alerts: [],
     accounts: [
       acc('a1', 'ohitsliily', 'c-lily', 'Jano', [5, 7, 9], [100, 120, 90]),
       acc('a2', 'misslilybrown', 'c-lily', 'Jano', [1, null, 2], [null, null, null]),
@@ -255,5 +256,60 @@ describe('buildDailyRows', () => {
   it('filters accounts by the search text', () => {
     const rows = buildDailyRows(data, { group: 'account', metric: 'subs', span: 3, query: 'miss' })
     expect(rows.map(r => r.name)).toEqual(['@misslilybrown'])
+  })
+})
+
+import { detectReachDrops } from '@/lib/funnel-alerts'
+
+describe('detectReachDrops', () => {
+  const days = Array.from({ length: 12 }, (_, i) => shiftDay('2026-11-21', i)) // … 2026-12-02
+  const fill = (v: number | null) => days.map(() => v)
+  const acct = (id: string, over: Record<string, unknown> = {}) => ({
+    id, status: 'ok', pages: [{}], views: fill(null), visitors: fill(0), posts: fill(2), ...over,
+  })
+  // 9 normal days, then 3 low ones.
+  const dropped = (high: number, low: number) => days.map((_, i) => (i >= 9 ? low : high))
+
+  it('flags link traffic that halved while the account kept posting', () => {
+    const [d] = detectReachDrops([acct('a', { visitors: dropped(400, 100) })], days)
+    expect(d).toMatchObject({ account_id: 'a', metric: 'visitors', since: '2026-11-30', before: 400, now: 100, posts_before: 2, posts_now: 2 })
+    expect(d.drop).toBeCloseTo(0.75)
+  })
+
+  it('prefers views once there is enough view history', () => {
+    const [d] = detectReachDrops([acct('a', { views: dropped(30000, 9000), visitors: fill(500) })], days)
+    expect(d).toMatchObject({ metric: 'views', before: 30000, now: 9000 })
+  })
+
+  it('dates the drop to the first day of the low run', () => {
+    const visitors = days.map((_, i) => (i >= 7 ? 50 : 400))
+    const [d] = detectReachDrops([acct('a', { visitors })], days)
+    expect(d.since).toBe('2026-11-28')
+  })
+
+  it('stays quiet when less posting explains it, when numbers are tiny, or the account is gone', () => {
+    const lessOutput = acct('a', { visitors: dropped(400, 100), posts: dropped(2, 0) })
+    const tiny = acct('b', { visitors: dropped(10, 1) })
+    const gone = acct('c', { visitors: dropped(400, 0), status: 'removed' })
+    const mild = acct('d', { visitors: dropped(400, 300) })
+    const noPage = acct('e', { pages: [], visitors: fill(null) })
+    expect(detectReachDrops([lessOutput, tiny, gone, mild, noPage], days)).toEqual([])
+  })
+
+  it('still flags an account whose posts cannot be read', () => {
+    const [d] = detectReachDrops([acct('a', { status: 'restricted', visitors: dropped(400, 100), posts: fill(null) })], days)
+    expect(d).toMatchObject({ posts_before: null, posts_now: null })
+  })
+
+  it('attaches a saved answer from around the same day and sorts open questions first', () => {
+    const check = { social_account_id: 'a', since: '2026-11-29', answer: 'no' as const, answered_by_name: 'Felix', answered_at: '2026-12-01T10:00:00Z' }
+    const old = { ...check, social_account_id: 'b', since: '2026-11-10' }
+    const drops = detectReachDrops(
+      [acct('a', { visitors: dropped(400, 40) }), acct('b', { visitors: dropped(400, 100) })],
+      days, [check, old],
+    )
+    expect(drops.map(d => d.account_id)).toEqual(['b', 'a'])
+    expect(drops[1].check).toMatchObject({ answer: 'no', answered_by_name: 'Felix' })
+    expect(drops[0].check).toBeNull()
   })
 })

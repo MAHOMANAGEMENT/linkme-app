@@ -174,6 +174,8 @@ Reel views → link page visitors → visitors who clicked → new subs, per Ins
 
 **Daily view** (`FunnelDaily.tsx`, `lib/funnel-daily.ts`): the same data as a day-by-day table — creators, managers or accounts down, days across, newest first, for subs, visitors, clicks or views. Subs by creator is where two sources meet: the creator row is `creator_daily.new_subs` (all subs), the account rows are the Infloww-tracked subs, and a closing "Not tracked to an account" row is the difference.
 
+**Reach drops** (`lib/funnel-alerts.ts`, `FunnelAlerts.tsx`): the shadowban check. An account is flagged when its last 3 complete days average at most half of the 7 days before while it kept posting (output per day from `social_posts.post_timestamp`, only for accounts with status `ok`). The number is reel views per day once an account has enough view history, link page visitors per day until then. Removed accounts, tiny numbers and drops that come with less output are not flagged. The answer (yes / no, other cause / will check) is stored in `reach_drop_checks` with the user's name via `POST /api/admin/funnel/reach-check`; migration `20261203170000_reach_drop_checks.sql`.
+
 **Manager** is `social_accounts.manager` (free text — a manager need not be a dashboard user). Super-admins edit it inline under "All accounts" (`POST /api/admin/funnel/manager`).
 
 **Permissions.** Reading is scoped to the creators a user may see. Assigning a page needs `input_conversions` on the account's creator; pulling a page that sends to a different creator, changing another team's assignment, and "Not an Instagram account" are super-admin only.

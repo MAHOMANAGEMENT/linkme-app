@@ -172,6 +172,8 @@ Reel views → link page visitors → visitors who clicked → new subs, per Ins
 
 **Views** only cover reels from the last 7 days (the reel job's window). The view counts a reel's first reading in full only when the reel was posted in the two days before it; an older reel just sets its baseline, so the day tracking starts does not book a week of views as one day.
 
+**Daily view** (`FunnelDaily.tsx`, `lib/funnel-daily.ts`): the same data as a day-by-day table — creators, managers or accounts down, days across, newest first, for subs, visitors, clicks or views. Subs by creator is where two sources meet: the creator row is `creator_daily.new_subs` (all subs), the account rows are the Infloww-tracked subs, and a closing "Not tracked to an account" row is the difference.
+
 **Manager** is `social_accounts.manager` (free text — a manager need not be a dashboard user). Super-admins edit it inline under "All accounts" (`POST /api/admin/funnel/manager`).
 
 **Permissions.** Reading is scoped to the creators a user may see. Assigning a page needs `input_conversions` on the account's creator; pulling a page that sends to a different creator, changing another team's assignment, and "Not an Instagram account" are super-admin only.

@@ -4,7 +4,9 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
 import { Card, Button, Spinner } from './ui'
+import FunnelDaily from './FunnelDaily'
 import type { FunnelData, FunnelAccount, FunnelUnassignedPage } from '@/lib/funnel'
+import type { DailyMetric } from '@/lib/funnel-daily'
 import {
   type Stage, type Window, EMPTY_STAGE, addStage, addNullable, change, previousWindow,
   rate, stageOf, sumWindow, weekAverage,
@@ -16,6 +18,7 @@ import {
 // why a day is only complete the morning after).
 
 type Mode = 'day' | '7d' | '30d'
+type View = 'funnel' | 'daily'
 type GroupBy = 'manager' | 'creator' | 'account'
 type SortKey = 'name' | 'views' | 'visitors' | 'clickers' | 'subs'
 
@@ -138,6 +141,9 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
   const [mode, setMode] = useState<Mode>('day')
   const [dayBack, setDayBack] = useState(0)
   const [groupBy, setGroupBy] = useState<GroupBy>('manager')
+  const [view, setView] = useState<View>('funnel')
+  const [metric, setMetric] = useState<DailyMetric>('subs')
+  const [span, setSpan] = useState<7 | 14 | 30>(14)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'visitors', dir: 'desc' })
@@ -146,7 +152,7 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
 
   // A single day needs itself, the day before and a week to average over; a
   // 30-day view needs the 30 days before it to compare with.
-  const daysNeeded = mode === '30d' ? 60 : 15
+  const daysNeeded = view === 'daily' ? (span === 30 ? 30 : 15) : mode === '30d' ? 60 : 15
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true)
@@ -554,18 +560,44 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
         <div>
           <h1 className={`text-xl font-semibold tracking-tight ${text1}`}>Funnel</h1>
           <p className={`text-[13px] mt-1 ${text2}`}>
-            Reel views → link page visitors → clicks → subs{periodLabel && <> · {periodLabel}</>}
+            {view === 'daily' ? 'Day by day, per creator and split by Instagram account' : <>Reel views → link page visitors → clicks → subs{periodLabel && <> · {periodLabel}</>}</>}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex gap-1">
-            {(['day', '7d', '30d'] as Mode[]).map(m => (
-              <button key={m} type="button" className={pill(mode === m)} onClick={() => setMode(m)}>
-                {m === 'day' ? 'Day' : m === '7d' ? '7 days' : '30 days'}
-              </button>
-            ))}
+          <div className={`flex gap-1 pr-2 mr-1 border-r ${border}`}>
+            <button type="button" className={pill(view === 'funnel')} onClick={() => setView('funnel')}>Funnel</button>
+            <button
+              type="button"
+              className={pill(view === 'daily')}
+              onClick={() => { if (view !== 'daily') { setView('daily'); setGroupBy('creator'); setOpen(new Set()) } }}
+            >
+              Daily
+            </button>
           </div>
-          {single && data && n > 0 && (
+          {view === 'funnel' ? (
+            <div className="flex gap-1">
+              {(['day', '7d', '30d'] as Mode[]).map(m => (
+                <button key={m} type="button" className={pill(mode === m)} onClick={() => setMode(m)}>
+                  {m === 'day' ? 'Day' : m === '7d' ? '7 days' : '30 days'}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <>
+              <select className={selectCls} value={metric} onChange={e => setMetric(e.target.value as DailyMetric)} aria-label="Number">
+                <option value="subs">New subs</option>
+                <option value="visitors">Link page visitors</option>
+                <option value="clickers">Visitors who clicked</option>
+                <option value="views">Reel views</option>
+              </select>
+              <div className="flex gap-1">
+                {([7, 14, 30] as const).map(d => (
+                  <button key={d} type="button" className={pill(span === d)} onClick={() => setSpan(d)}>{d} days</button>
+                ))}
+              </div>
+            </>
+          )}
+          {view === 'funnel' && single && data && n > 0 && (
             <select className={selectCls} value={dayBack} onChange={e => setDayBack(Number(e.target.value))} aria-label="Day">
               {Array.from({ length: Math.min(7, n) }, (_, i) => (
                 <option key={i} value={i}>{i === 0 ? `Yesterday · ${dayLabel(data.days[n - 1])}` : dayLabel(data.days[n - 1 - i])}</option>
@@ -579,7 +611,7 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
       </div>
 
       {/* Totals */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {view === 'funnel' && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {([
           { k: 'views', label: 'Reel views', share: null, of: '' },
           { k: 'visitors', label: 'Link page visitors', share: rate(total.now.visitors, total.now.views), of: 'of views' },
@@ -596,10 +628,10 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
             </div>
           </Card>
         ))}
-      </div>
+      </div>}
 
       {/* What is missing */}
-      {data && gaps.total > 0 && (
+      {view === 'funnel' && data && gaps.total > 0 && (
         <div className={`flex flex-wrap gap-x-5 gap-y-1 text-[12px] ${text2}`}>
           <span>{gaps.total} accounts</span>
           <span title="Instagram hides the reels of these accounts from visitors who are not logged in, or nothing was posted in the last 7 days">
@@ -638,6 +670,8 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
         </Card>
       ) : loading && !data ? (
         <div className="flex justify-center py-16"><Spinner size={22} className={text3} /></div>
+      ) : view === 'daily' && data ? (
+        <FunnelDaily data={data} group={groupBy} metric={metric} span={span} query={query} loading={loading} />
       ) : rows.length === 0 ? (
         <div className={`text-center py-12 text-[13px] ${text2}`}>No accounts to show</div>
       ) : (
@@ -662,10 +696,10 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
         </div>
       )}
 
-      <p className={`text-[11.5px] leading-relaxed ${text3}`}>
+      {view === 'funnel' && <p className={`text-[11.5px] leading-relaxed ${text3}`}>
         Days are UTC. Views and subs for a day are read the following morning, so the newest complete day is yesterday.
         ▲▼ compares with the {single ? 'day' : 'period'} before{single ? '; ø is the average of the 7 days before' : ''}. “–” means not measured, not zero.
-      </p>
+      </p>}
 
       {data && data.unassigned.length > 0 && (
         <div className="space-y-2">

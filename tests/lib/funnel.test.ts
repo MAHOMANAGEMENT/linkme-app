@@ -199,3 +199,61 @@ describe('funnel math', () => {
     expect(weekAverage([null, null, 5], 2)).toBeNull()
   })
 })
+
+import { buildDailyRows, spanTotal } from '@/lib/funnel-daily'
+import type { FunnelData } from '@/lib/funnel'
+
+describe('buildDailyRows', () => {
+  const acc = (id: string, username: string, creator_id: string, manager: string | null, subs: (number | null)[], visitors: (number | null)[]) => ({
+    id, username, platform: 'instagram', status: 'ok', manager, creator_id,
+    link: null, pages: [], views: [null, null, null], visitors, clickers: [null, null, null], clicks: [null, null, null],
+    of_clicks: [null, null, null], subs,
+  })
+  const data: FunnelData = {
+    days: ['2026-11-30', '2026-12-01', '2026-12-02'],
+    generated_at: '2026-12-03T06:00:00.000Z',
+    unassigned: [],
+    accounts: [
+      acc('a1', 'ohitsliily', 'c-lily', 'Jano', [5, 7, 9], [100, 120, 90]),
+      acc('a2', 'misslilybrown', 'c-lily', 'Jano', [1, null, 2], [null, null, null]),
+      acc('a3', 'sophiaawesst', 'c-sophia', 'Felix', [null, null, null], [10, 10, 10]),
+    ],
+    creators: [
+      { id: 'c-lily', name: 'Lily', avatar_url: null, other_pages: [{ source: 'linkhub', page_key: 'x.com/lily', url: null, origin: 'creator' }], other_visitors: [50, 40, 30], other_clickers: [5, 4, 3], total_subs: [20, null, 8] },
+      { id: 'c-sophia', name: 'Sophia', avatar_url: null, other_pages: [], other_visitors: [null, null, null], other_clickers: [null, null, null], total_subs: [null, null, null] },
+      { id: 'c-empty', name: 'Nobody', avatar_url: null, other_pages: [], other_visitors: [null, null, null], other_clickers: [null, null, null], total_subs: [null, null, null] },
+    ],
+  }
+
+  it('shows all subs of a creator, split into tracked accounts and the rest', () => {
+    const rows = buildDailyRows(data, { group: 'creator', metric: 'subs', span: 3 })
+    const lily = rows.find(r => r.name === 'Lily')!
+    // Entered totals where there are any; the tracked sum on the day without one.
+    expect(lily.values).toEqual([20, 7, 8])
+    expect(lily.children!.map(c => c.name)).toEqual(['@ohitsliily', '@misslilybrown', 'Not tracked to an account'])
+    const rest = lily.children!.find(c => c.rest)!
+    // 20 − (5+1); no total entered; 8 − (9+2) never goes negative.
+    expect(rest.values).toEqual([14, null, 0])
+    // A creator with accounts but no numbers still shows; one with nothing at all does not.
+    expect(rows.map(r => r.name)).toEqual(['Lily', 'Sophia'])
+  })
+
+  it('adds a creator’s pages without an account to its visitors', () => {
+    const lily = buildDailyRows(data, { group: 'creator', metric: 'visitors', span: 3 }).find(r => r.name === 'Lily')!
+    expect(lily.values).toEqual([150, 160, 120])
+    expect(lily.children!.at(-1)).toMatchObject({ rest: true, values: [50, 40, 30] })
+  })
+
+  it('groups by manager and sorts by the span total', () => {
+    const rows = buildDailyRows(data, { group: 'manager', metric: 'subs', span: 2 })
+    expect(rows.map(r => r.name)).toEqual(['Jano', 'Felix'])
+    expect(rows[0].values).toEqual([6, 7, 11])
+    expect(spanTotal(rows[0].values, 2)).toBe(18)
+    expect(spanTotal(rows[1].values, 2)).toBeNull()
+  })
+
+  it('filters accounts by the search text', () => {
+    const rows = buildDailyRows(data, { group: 'account', metric: 'subs', span: 3, query: 'miss' })
+    expect(rows.map(r => r.name)).toEqual(['@misslilybrown'])
+  })
+})

@@ -179,7 +179,7 @@ type LinkhubQuery = { from: string; to: string } | { range: LinkhubRange }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function fetchLinkhub(query: LinkhubQuery): Promise<any> {
   if (!LINKHUB_API_KEY) throw new Error('LINKHUB_API_KEY is not set')
-  const params = 'range' in query ? `range=${query.range}` : `from=${query.from}&to=${query.to}`
+  const params = 'range' in query ? `range=${query.range}` : `range=custom&from=${query.from}&to=${query.to}`
   const res = await fetch(`${LINKHUB_BASE}/api/stats/pages?${params}`, {
     headers: { 'x-api-key': LINKHUB_API_KEY },
     cache: 'no-store',
@@ -196,7 +196,18 @@ async function fetchLinkhub(query: LinkhubQuery): Promise<any> {
       throw new Error(`link-hub answered range "${answered}" instead of "${query.range}"`)
     }
   } else if (answered === '7d' || answered === '30d' || answered === 'today' || answered === 'yesterday') {
-    throw new Error(`link-hub answered range "${answered}" instead of ${query.from}..${query.to}`)
+    // Say exactly what came back, so the report to link-hub needs no guessing.
+    const days: string[] = []
+    for (const page of Array.isArray(json?.pages) ? json.pages : []) {
+      for (const entry of Array.isArray(page?.daily) ? page.daily : []) {
+        if (typeof entry?.day === 'string') days.push(entry.day)
+      }
+    }
+    days.sort()
+    throw new Error(
+      `link-hub answered ${JSON.stringify(json.range).slice(0, 160)} with days ${days[0] ?? '-'}..${days[days.length - 1] ?? '-'} ` +
+      `to ${params}`,
+    )
   }
   return json
 }

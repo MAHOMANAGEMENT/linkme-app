@@ -19,6 +19,10 @@
     {
       "path": "/api/cron/revenue-cache-cleanup",
       "schedule": "15 3 * * *"
+    },
+    {
+      "path": "/api/cron/slt-traffic",
+      "schedule": "40 5 * * *"
     }
   ]
 }

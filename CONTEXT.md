@@ -182,6 +182,8 @@ Reel views → link page visitors → visitors who clicked → new subs, per Ins
 
 **"wrong OF link?"** marks an account whose connected link's code differs from the code its own link page sends to (`FunnelAccount.link_mismatch`) — usually an old link left connected.
 
+**Reconnecting a link is safe for the daily numbers.** Every snapshot records which Infloww link it was taken of (`infloww_link_snapshots.infloww_link_id`); when yesterday's snapshot belongs to a different link than today's, the sync writes no day and today only lays the new baseline. `POST /api/admin/funnel/apply-page-links { creator_id, dry_run? }` (super-admin) connects every account of a creator to the link its own link page sends to and reports what it skipped and why.
+
 **Daily new subs stay hand-entered.** Infloww has no "new subs per day"; summing every reachable link covered 63 % of Sophia's entered subs over a year (subs without a link, links older than a year).
 
 **Manager** is `social_accounts.manager` (free text — a manager need not be a dashboard user). Super-admins edit it inline under "All accounts" (`POST /api/admin/funnel/manager`).

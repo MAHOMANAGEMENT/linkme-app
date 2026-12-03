@@ -336,6 +336,8 @@ export async function runInflowwLinkPass(creatorId?: string, opts: LinkPassOptio
       linkIds.push(row.id)
       snapshotRows.push({
         tracking_link_id: row.id,
+        // Which link these counters belong to — see the baseline check below.
+        infloww_link_id: String(row.infloww_link_id),
         date: today,
         click_count: l.clickCount,
         sub_count: l.subCount,
@@ -374,7 +376,7 @@ export async function runInflowwLinkPass(creatorId?: string, opts: LinkPassOptio
     // Yesterday's counters turn cumulative totals into a day's numbers.
     const { data: prior } = await supabase
       .from('infloww_link_snapshots')
-      .select('tracking_link_id, click_count, sub_count, earnings_net_cents')
+      .select('tracking_link_id, infloww_link_id, click_count, sub_count, earnings_net_cents')
       .eq('date', yesterday)
       .in('tracking_link_id', linkIds)
 
@@ -384,6 +386,9 @@ export async function runInflowwLinkPass(creatorId?: string, opts: LinkPassOptio
     for (const snap of snapshotRows) {
       const prev = priorBy.get(snap.tracking_link_id as string)
       if (!prev) continue // no baseline — leave the day blank rather than guess
+      // The account was connected to a different link since yesterday: those
+      // counters are another link's, so today only lays the new baseline.
+      if (prev.infloww_link_id && prev.infloww_link_id !== snap.infloww_link_id) continue
       dailyRows.push({
         tracking_link_id: snap.tracking_link_id,
         date: today,

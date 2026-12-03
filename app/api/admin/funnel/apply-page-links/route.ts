@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { requireSuperAdmin, guardResponse } from '@/lib/auth'
 import { loadFunnel } from '@/lib/funnel'
-import { getInflowwConfig, listTrackingLinks, resolveInflowwCreatorId } from '@/lib/infloww'
+import { getInflowwConfig, listTrackingLinks, matchScore, resolveInflowwCreatorId } from '@/lib/infloww'
 
 export const maxDuration = 120
 
@@ -22,9 +22,14 @@ interface Outcome {
 // exactly that Infloww link — accounts with no link yet, and accounts still
 // connected to an older one ("wrong OF link?" on the funnel page).
 //
+// A page alone is not trusted: stale pages point at somebody else's link. The
+// link must also be NAMED after the account (the team names links by handle),
+// so two independent signs agree before anything is written.
+//
 // Left alone, with the reason reported: accounts whose pages disagree, links
-// Infloww no longer returns (older than a year), and links another account is
-// already connected to. Super-admin only. `dry_run` reports without writing.
+// named after another account or as a Facebook link, links Infloww no longer
+// returns (older than a year), and links another account is already connected
+// to. Super-admin only. `dry_run` reports without writing.
 export async function POST(req: NextRequest) {
   const gate = await requireSuperAdmin()
   if (!gate.ok) return guardResponse(gate)
@@ -74,6 +79,14 @@ export async function POST(req: NextRequest) {
       const target = byCode.get(code)
       if (!target) {
         outcomes.push({ ...base, to: `c${code}`, link: null, status: 'skipped', reason: 'Infloww does not return this link (older than a year?)' })
+        continue
+      }
+      if (matchScore(target.name, a.username) < 90) {
+        outcomes.push({ ...base, to: `c${code}`, link: target.name, status: 'skipped', reason: 'that link is not named after this account' })
+        continue
+      }
+      if (a.platform === 'instagram' && /(^|[^a-z])(fb|facebook)([^a-z]|$)/i.test(target.name)) {
+        outcomes.push({ ...base, to: `c${code}`, link: target.name, status: 'skipped', reason: 'that link is named as a Facebook link' })
         continue
       }
       const holder = rows.find(r => r.infloww_link_id && String(r.infloww_link_id) === target.id)

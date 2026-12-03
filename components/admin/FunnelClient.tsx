@@ -6,6 +6,7 @@ import { useTheme } from './ThemeProvider'
 import { Card, Button, Spinner } from './ui'
 import FunnelDaily from './FunnelDaily'
 import FunnelAlerts from './FunnelAlerts'
+import FunnelTop from './FunnelTop'
 import type { FunnelData, FunnelAccount, FunnelUnassignedPage } from '@/lib/funnel'
 import type { DailyMetric } from '@/lib/funnel-daily'
 import {
@@ -644,6 +645,8 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
           </Card>
         ))}
       </div>}
+
+      {view === 'funnel' && data && n > 0 && win.start >= 0 && <FunnelTop data={data} win={win} />}
 
       {/* What is missing */}
       {view === 'funnel' && data && gaps.total > 0 && (

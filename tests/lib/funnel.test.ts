@@ -313,3 +313,65 @@ describe('detectReachDrops', () => {
     expect(drops[0].check).toBeNull()
   })
 })
+
+import { buildCreatorTable } from '@/lib/creator-funnel'
+
+describe('buildCreatorTable', () => {
+  const acc = (id: string, username: string, s: { views: (number | null)[]; visitors: (number | null)[]; clickers: (number | null)[]; subs: (number | null)[] }) => ({
+    id, username, platform: 'instagram', status: 'ok', manager: null, creator_id: 'c-lily', link: null, pages: [],
+    clicks: [null, null], of_clicks: [null, null], posts: [null, null], ...s,
+  })
+  const funnel: FunnelData = {
+    days: ['2026-12-01', '2026-12-02'],
+    generated_at: '2026-12-03T06:00:00.000Z',
+    unassigned: [],
+    alerts: [],
+    accounts: [
+      acc('a1', 'ohitsliily', { views: [1000, 2000], visitors: [100, 80], clickers: [80, 60], subs: [6, 4] }),
+      acc('a2', 'misslilybrown', { views: [null, null], visitors: [null, null], clickers: [null, null], subs: [2, null] }),
+      { ...acc('x', 'someoneelse', { views: [9, 9], visitors: [9, 9], clickers: [9, 9], subs: [9, 9] }), creator_id: 'c-other' },
+    ],
+    creators: [
+      { id: 'c-lily', name: 'Lily', avatar_url: null, other_pages: [{ source: 'linkhub', page_key: 'x.com/lily', url: null, origin: 'creator' }], other_visitors: [20, 10], other_clickers: [10, 5], total_subs: [20, 10] },
+    ],
+  }
+  const table = buildCreatorTable({
+    funnel, creatorId: 'c-lily', from: '2026-11-30', to: '2026-12-03',
+    subs: { '2026-12-03': 3, '2026-12-02': 10, '2026-12-01': 20 },
+  })
+
+  it('sums the creator’s accounts and its pages without an account, newest day first', () => {
+    expect(table.days.map(d => d.date)).toEqual(['2026-12-03', '2026-12-02', '2026-12-01'])
+    const day = table.days[1]
+    expect(day).toMatchObject({ views: 2000, visitors: 90, clicks: 65, new_subs: 10 })
+    expect(day.ctr).toBeCloseTo(65 / 90)
+    expect(day.sub_rate).toBeCloseTo(10 / 65)
+    expect(day.other).toEqual({ visitors: 10, clicks: 5 })
+  })
+
+  it('shows today’s entered subs before the funnel has reached the day', () => {
+    expect(table.days[0]).toMatchObject({ date: '2026-12-03', new_subs: 3, views: null, visitors: null, untracked_subs: null })
+  })
+
+  it('splits each day by account and leaves the rest as untracked', () => {
+    const day = table.days[2]
+    expect(day.accounts.map(a => [a.account.username, a.subs])).toEqual([['ohitsliily', 6], ['misslilybrown', 2]])
+    expect(day.untracked_subs).toBe(12)
+  })
+
+  it('sums the split over the range with each account’s share of all subs', () => {
+    expect(table.totals).toEqual({ views: 3000, visitors: 210, clicks: 155, new_subs: 33 })
+    expect(table.accounts.map(a => [a.account.username, a.subs])).toEqual([['ohitsliily', 10], ['misslilybrown', 2]])
+    // Shares are taken over the days that have both numbers: 30 subs, not 33.
+    expect(table.accounts[0].share).toBeCloseTo(10 / 30)
+    expect(table.untracked_subs).toBe(18)
+    expect(table.untracked_share).toBeCloseTo(18 / 30)
+    expect(table.other).toEqual({ visitors: 30, clicks: 15 })
+  })
+
+  it('still lists entered subs when the funnel has not loaded', () => {
+    const bare = buildCreatorTable({ funnel: null, creatorId: 'c-lily', from: '2026-12-01', to: '2026-12-02', subs: { '2026-12-02': 10 } })
+    expect(bare.days).toHaveLength(1)
+    expect(bare.days[0]).toMatchObject({ new_subs: 10, views: null, accounts: [] })
+  })
+})

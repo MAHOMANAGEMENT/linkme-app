@@ -7,8 +7,8 @@ import { useSearchParams } from 'next/navigation'
 import { Target, CalendarDays, Link2, Table2, Search, Check, Save, Flag, Trash2 } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
 import { Card, Button } from './ui'
-import DateRangePicker from './DateRangePicker'
 import DatePicker from './DatePicker'
+import CreatorFunnelTable from './CreatorFunnelTable'
 import { avatarSrc } from '@/lib/avatar'
 import { savedRows } from '@/lib/conversion-save'
 
@@ -191,15 +191,12 @@ export default function ConversionsClient({
         />
       )}
       {tab === 'table' && (
-        <CreatorTableTab
+        <CreatorFunnelTable
           creators={creators}
-          trackingLinks={trackingLinks}
           creatorDaily={creatorDaily}
-          linkDaily={linkDaily}
           expectations={expectations}
           preselected={preselected}
           onNeedHistory={ensureLoaded}
-          loadingHistory={loadingHistory}
           isLight={isLight}
         />
       )}
@@ -577,167 +574,6 @@ function LinkTrafficTab({ creators, trackingLinks, linkDaily, setLinkDaily, isLi
         </div>
       </Card>
     </fieldset>
-  )
-}
-
-// ═══ Tab 3 — Per-creator table: subs + funnel from its links ════════════════
-function CreatorTableTab({ creators, trackingLinks, creatorDaily, linkDaily, expectations, preselected, onNeedHistory, loadingHistory, isLight }: {
-  creators: Creator[]
-  trackingLinks: TrackingLink[]
-  creatorDaily: CreatorDailyRow[]
-  linkDaily: LinkDailyRow[]
-  expectations: Expectation[]
-  preselected: string | null
-  onNeedHistory: (from: string) => void
-  loadingHistory: boolean
-  isLight: boolean
-}) {
-  const [creatorId, setCreatorId] = useState<string>(preselected || creators[0]?.id || '')
-  const [dateStart, setDateStart] = useState<Date>(() => {
-    const d = new Date(); d.setDate(d.getDate() - 30); return d
-  })
-  const [dateEnd, setDateEnd] = useState<Date>(new Date())
-  const [dateLabel, setDateLabel] = useState('Last 30 days')
-
-  const creator = creators.find(c => c.id === creatorId)
-  const target = expectations.find(e => e.creator_id === creatorId)?.daily_sub_target ?? 0
-
-  const linkIds = useMemo(
-    () => new Set(trackingLinks.filter(l => l.creator_id === creatorId).map(l => l.id)),
-    [trackingLinks, creatorId],
-  )
-
-  const rows = useMemo(() => {
-    const from = dateStart.toISOString().split('T')[0]
-    const to = dateEnd.toISOString().split('T')[0]
-
-    // Traffic for this creator's links, summed per day.
-    const traffic: Record<string, { views: number; profile_views: number; link_clicks: number }> = {}
-    linkDaily.forEach(r => {
-      if (!linkIds.has(r.tracking_link_id)) return
-      if (r.date < from || r.date > to) return
-      if (!traffic[r.date]) traffic[r.date] = { views: 0, profile_views: 0, link_clicks: 0 }
-      traffic[r.date].views += r.views
-      traffic[r.date].profile_views += r.profile_views
-      traffic[r.date].link_clicks += r.link_clicks
-    })
-
-    const subs: Record<string, number> = {}
-    creatorDaily.forEach(r => {
-      if (r.creator_id !== creatorId) return
-      if (r.date < from || r.date > to) return
-      subs[r.date] = r.new_subs
-    })
-
-    const dates = Array.from(new Set([...Object.keys(subs), ...Object.keys(traffic)])).sort((a, b) => b.localeCompare(a))
-    return dates.map(date => {
-      const t = traffic[date] || { views: 0, profile_views: 0, link_clicks: 0 }
-      const s = subs[date] ?? 0
-      return {
-        date,
-        ...t,
-        new_subs: s,
-        clickRate: t.profile_views > 0 ? (t.link_clicks / t.profile_views) * 100 : null,
-        subRate: t.link_clicks > 0 ? (s / t.link_clicks) * 100 : null,
-      }
-    })
-  }, [creatorDaily, linkDaily, linkIds, creatorId, dateStart, dateEnd])
-
-  const totals = rows.reduce(
-    (a, r) => ({
-      views: a.views + r.views,
-      profile_views: a.profile_views + r.profile_views,
-      link_clicks: a.link_clicks + r.link_clicks,
-      new_subs: a.new_subs + r.new_subs,
-    }),
-    { views: 0, profile_views: 0, link_clicks: 0, new_subs: 0 },
-  )
-
-  const text1 = isLight ? 'text-black/90' : 'text-white/90'
-  const text2 = isLight ? 'text-black/50' : 'text-white/50'
-  const text3 = isLight ? 'text-black/30' : 'text-white/30'
-  const border = isLight ? 'border-black/[0.06]' : 'border-white/[0.06]'
-  const selectCls = isLight
-    ? 'bg-white border border-black/10 text-black/80'
-    : 'bg-white/[0.05] border border-white/10 text-white/90'
-
-  return (
-    <>
-      <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-        <select
-          value={creatorId}
-          onChange={e => setCreatorId(e.target.value)}
-          className={`rounded-lg px-3 py-1.5 text-[13px] outline-none ${selectCls}`}
-        >
-          {creators.map(c => <option key={c.id} value={c.id}>{c.display_name}</option>)}
-        </select>
-        <DateRangePicker
-          dateStart={dateStart}
-          dateEnd={dateEnd}
-          dateLabel={dateLabel}
-          isLight={isLight}
-          onApply={(label, start, end) => {
-            setDateLabel(label); setDateStart(start); setDateEnd(end)
-            onNeedHistory(start.toISOString().split('T')[0])
-          }}
-        />
-      </div>
-
-      {/* Totals strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-4">
-        {[
-          { label: 'Views', value: fmt(totals.views) },
-          { label: 'Profile views', value: fmt(totals.profile_views) },
-          { label: 'Link clicks', value: fmt(totals.link_clicks) },
-          { label: 'New subs', value: fmt(totals.new_subs) },
-          { label: 'Daily target', value: target ? String(target) : '—' },
-        ].map(s => (
-          <Card key={s.label} className="px-4 py-3">
-            <p className={`text-[10px] uppercase tracking-wider font-semibold ${text3}`}>{s.label}</p>
-            <p className={`text-[18px] font-bold mt-1 tabular-nums ${text1}`}>{s.value}</p>
-          </Card>
-        ))}
-      </div>
-
-      {linkIds.size === 0 && (
-        <Card className={`px-4 py-3 mb-4 ${isLight ? 'bg-amber-50 border-amber-200' : 'bg-yellow-900/15 border-yellow-700/30'}`}>
-          <p className={`text-[12px] ${isLight ? 'text-amber-700' : 'text-yellow-300'}`}>
-            {creator?.display_name} has no links yet, so only subscribers show here. Add them on the Links tab.
-          </p>
-        </Card>
-      )}
-
-      <Card className="overflow-hidden">
-        <div className={`flex items-center px-5 py-2.5 border-b ${border}`}>
-          <span className={`w-24 text-[10px] uppercase tracking-wider font-semibold ${text3}`}>Date</span>
-          <span className={`flex-1 text-right text-[10px] uppercase tracking-wider font-semibold ${text3}`}>Views</span>
-          <span className={`flex-1 text-right text-[10px] uppercase tracking-wider font-semibold ${text3}`}>Profile views</span>
-          <span className={`flex-1 text-right text-[10px] uppercase tracking-wider font-semibold ${text3}`}>Link clicks</span>
-          <span className={`flex-1 text-right text-[10px] uppercase tracking-wider font-semibold ${text3}`}>CTR</span>
-          <span className={`flex-1 text-right text-[10px] uppercase tracking-wider font-semibold ${text3}`}>New subs</span>
-          <span className={`flex-1 text-right text-[10px] uppercase tracking-wider font-semibold ${text3}`}>Sub rate</span>
-        </div>
-
-        {rows.length === 0 ? (
-          <p className={`text-[13px] text-center py-14 ${text2}`}>No data in this range</p>
-        ) : (
-          rows.map((r, i) => {
-            const hit = target > 0 && r.new_subs >= target
-            return (
-              <div key={r.date} className={`flex items-center px-5 py-2 ${i > 0 ? `border-t ${border}` : ''}`}>
-                <span className={`w-24 text-[12px] ${text2}`}>{fmtDate(r.date)}</span>
-                <span className={`flex-1 text-right text-[12.5px] tabular-nums ${text1}`}>{r.views ? fmt(r.views) : <span className={text3}>—</span>}</span>
-                <span className={`flex-1 text-right text-[12.5px] tabular-nums ${text1}`}>{r.profile_views ? fmt(r.profile_views) : <span className={text3}>—</span>}</span>
-                <span className={`flex-1 text-right text-[12.5px] tabular-nums ${text1}`}>{r.link_clicks ? fmt(r.link_clicks) : <span className={text3}>—</span>}</span>
-                <span className={`flex-1 text-right text-[12.5px] tabular-nums ${text2}`}>{r.clickRate !== null ? r.clickRate.toFixed(1) + '%' : <span className={text3}>—</span>}</span>
-                <span className={`flex-1 text-right text-[12.5px] font-medium tabular-nums ${hit ? 'text-emerald-500' : text1}`}>{r.new_subs || <span className={text3}>—</span>}</span>
-                <span className={`flex-1 text-right text-[12.5px] tabular-nums ${text2}`}>{r.subRate !== null ? r.subRate.toFixed(1) + '%' : <span className={text3}>—</span>}</span>
-              </div>
-            )
-          })
-        )}
-      </Card>
-    </>
   )
 }
 

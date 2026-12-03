@@ -533,7 +533,7 @@ async function fetchAll<T>(
   return out
 }
 
-export const FUNNEL_MAX_DAYS = 62
+export const FUNNEL_MAX_DAYS = 120
 export const FUNNEL_DEFAULT_DAYS = 15
 
 /**

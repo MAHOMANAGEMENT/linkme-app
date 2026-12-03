@@ -5,7 +5,7 @@ import { loadFunnel, FUNNEL_DEFAULT_DAYS } from '@/lib/funnel'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
-// GET /api/admin/funnel?days=15
+// GET /api/admin/funnel?days=15[&creator=<id>]
 //
 // Reel views → link page visitors → clicks → subs, per account per day, for
 // the last `days` complete days. Scoped to the creators the user may see.
@@ -17,6 +17,19 @@ export async function GET(req: NextRequest) {
   if (!gate.user.is_super_admin) {
     const perms = await getUserPermissions(gate.user.id)
     if (!perms.grantAllCreators) visibleCreatorIds = perms.visibleCreatorIds
+  }
+
+  // ?creator=<id> narrows everything to one creator (the Conversions page's
+  // creator table), which also keeps a long range cheap.
+  const creator = req.nextUrl.searchParams.get('creator')
+  if (creator) {
+    if (!/^[0-9a-f-]{36}$/i.test(creator)) {
+      return NextResponse.json({ error: 'Invalid creator' }, { status: 400 })
+    }
+    if (visibleCreatorIds !== null && !visibleCreatorIds.includes(creator)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+    visibleCreatorIds = [creator]
   }
 
   const raw = Number(req.nextUrl.searchParams.get('days'))

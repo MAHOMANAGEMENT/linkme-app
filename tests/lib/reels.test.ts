@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildReelRows, reelViews } from '@/lib/reels'
+import { buildReelRows, reelInputErrors, reelViews } from '@/lib/reels'
 import { profilePostRows } from '@/lib/scraper'
 
 const NOW = '2026-12-02T20:00:00.000Z'
@@ -159,5 +159,32 @@ describe('profilePostRows', () => {
   it('skips posts without a short code', () => {
     const { withViews, withoutViews } = profilePostRows([{ type: 'Video' }], 'acc-1', NOW)
     expect(withViews.length + withoutViews.length).toBe(0)
+  })
+})
+
+describe('reelInputErrors', () => {
+  /** Shape taken from a real run: Instagram hides an age-restricted account's reels. */
+  const noItems = {
+    inputUrl: 'https://www.instagram.com/second.account',
+    error: 'no_items',
+    errorDescription: 'Empty or private data for provided input',
+  }
+
+  it('reports the error Apify returned for an account instead of reels', () => {
+    const errors = reelInputErrors([reel(), noItems], accounts, )
+    expect(errors.get('acc-2')).toBe('no_items: Empty or private data for provided input')
+    expect(errors.has('acc-1')).toBe(false)
+  })
+
+  it('ignores error rows for profiles that are not ours and rows without an error', () => {
+    const errors = reelInputErrors(
+      [{ ...noItems, inputUrl: 'https://www.instagram.com/stranger' }, reel()],
+      accounts,
+    )
+    expect(errors.size).toBe(0)
+  })
+
+  it('does not turn an error row into a post', () => {
+    expect(buildReelRows([noItems], accounts, NOW).posts).toEqual([])
   })
 })

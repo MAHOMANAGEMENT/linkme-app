@@ -78,6 +78,13 @@ export interface ReelAccountResult {
   /** Sum of the current view counts of those reels. */
   views: number
   error?: string
+  /**
+   * Why an otherwise successful account came back without reels, in Apify's
+   * own words — e.g. `no_items` when Instagram hides an age-restricted
+   * account's reels from logged-out visitors. Not a failure of the run, but
+   * the account's views cannot be read this way.
+   */
+  note?: string
 }
 
 /**
@@ -179,6 +186,34 @@ export function buildReelRows(
   return { posts, daily }
 }
 
+/**
+ * Error rows Apify returned instead of reels, keyed by account id.
+ *
+ * The reel scraper answers an unreadable profile with a single row that has an
+ * `error` code and the `inputUrl` it was asked for, and no reel fields. The
+ * common one is `no_items` ("Empty or private data"): Instagram serves an
+ * age-restricted account's reels only to logged-in users.
+ */
+export function reelInputErrors(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  items: any[],
+  accounts: ReelAccount[],
+): Map<string, string> {
+  const byHandle = new Map(accounts.map(a => [a.username.toLowerCase(), a]))
+  const errors = new Map<string, string>()
+  for (const item of items ?? []) {
+    if (typeof item?.error !== 'string' || !item.error) continue
+    const handle = handleOf(item)
+    const account = handle ? byHandle.get(handle) : undefined
+    if (!account) continue
+    const detail = typeof item.errorDescription === 'string' && item.errorDescription
+      ? `${item.error}: ${item.errorDescription}`
+      : item.error
+    errors.set(account.id, detail.slice(0, 200))
+  }
+  return errors
+}
+
 /** One Apify run for a handful of usernames. Returns the raw dataset items. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function scrapeReelsBatch(usernames: string[]): Promise<any[]> {
@@ -248,6 +283,7 @@ export async function scrapeAndSaveReels(
     }
 
     const { posts, daily } = buildReelRows(items, batch, new Date().toISOString())
+    const inputErrors = reelInputErrors(items, batch)
 
     if (posts.length > 0) {
       const { error } = await supabase
@@ -278,6 +314,7 @@ export async function scrapeAndSaveReels(
         status: 'ok',
         reels: own.length,
         views: own.reduce((sum, p) => sum + p.video_view_count, 0),
+        ...(own.length === 0 && inputErrors.has(a.id) ? { note: inputErrors.get(a.id) } : {}),
       })
     }
   }

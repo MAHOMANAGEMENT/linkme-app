@@ -47,15 +47,19 @@ export async function GET(req: NextRequest) {
   )
 
   const errors = results.filter(r => r.status === 'error')
+  // Accounts Apify could not read at all (typically age-restricted): the run
+  // succeeded, but their views have to come from somewhere else.
+  const unreadable = results.filter(r => r.note).map(r => r.username)
   return NextResponse.json({
     message: `Reel views for ${results.length - errors.length} of ${reachable.length} accounts`,
     accounts: reachable.length,
     reels: results.reduce((sum, r) => sum + r.reels, 0),
     errors: errors.length,
+    unreadable,
     skipped,
     dailySaved,
     dailyError,
     elapsedMs: Date.now() - startedAt,
-    results: results.map(r => ({ username: r.username, status: r.status, reels: r.reels, views: r.views, error: r.error })),
+    results: results.map(r => ({ username: r.username, status: r.status, reels: r.reels, views: r.views, error: r.error, note: r.note })),
   })
 }

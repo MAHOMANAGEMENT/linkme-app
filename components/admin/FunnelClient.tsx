@@ -411,7 +411,13 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
       out.push(chip(a.status, 'amber', 'Instagram hides this account or its reels from visitors who are not logged in, so views cannot be read'))
     }
     if (a.pages.length === 0) out.push(chip('no link page', 'amber', 'No link page is matched to this account — visitors and clicks are missing'))
-    if (!a.link?.bound) out.push(chip('no OF link', 'amber', 'No Infloww tracking link is connected — subs cannot be attributed to this account'))
+    if (!a.link?.bound) {
+      const code = a.pages.find(p => p.of_code)?.of_code
+      out.push(chip('no OF link', 'amber', `No Infloww tracking link is connected — subs cannot be attributed to this account${code ? `. Its link page sends to c${code}` : ''}`))
+    }
+    if (a.link_mismatch) {
+      out.push(chip('wrong OF link?', 'amber', `Connected to c${a.link_mismatch.connected}, but its link page sends to c${a.link_mismatch.page}. Connect that link on the Links page`))
+    }
     return out.length ? <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">{out}</span> : null
   }
 

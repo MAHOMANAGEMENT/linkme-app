@@ -112,13 +112,23 @@ export function buildDailyRows(
       const hasTotals = c.total_subs.some(v => v !== null)
       if (children.length === 0 && !hasTotals) continue
       if (q && children.length === 0) continue
+      // Links nobody is connected to get a row each, by name.
+      const linkRows: DailyRow[] = q ? [] : c.other_links.map(l => ({
+        key: `link:${c.id}:${l.id}`,
+        name: `OF link “${l.name}”`,
+        sub: 'not connected to an account',
+        rest: true,
+        values: l.subs,
+      }))
+      const known = sumSeries([tracked, ...linkRows.map(r => r.values)], n)
+      children.push(...linkRows)
       if (hasTotals) {
-        values = c.total_subs.map((total, i) => (total === null ? tracked[i] : total))
+        values = c.total_subs.map((total, i) => (total === null ? known[i] : total))
         children.push({
           key: `rest:${c.id}`,
-          name: 'Not tracked to an account',
+          name: 'Not tracked to any link',
           rest: true,
-          values: c.total_subs.map((total, i) => (total === null ? null : Math.max(0, total - (tracked[i] ?? 0)))),
+          values: c.total_subs.map((total, i) => (total === null ? null : Math.max(0, total - (known[i] ?? 0)))),
         })
       }
     } else if (opts.metric === 'visitors' || opts.metric === 'clickers') {

@@ -18,6 +18,14 @@ export interface AccountShare {
   subs: number | null
 }
 
+/** Subs through an OnlyFans link that no account is connected to. */
+export interface LinkShare {
+  id: string
+  name: string
+  code: string | null
+  subs: number | null
+}
+
 export interface CreatorDay {
   date: string
   views: number | null
@@ -31,7 +39,9 @@ export interface CreatorDay {
   accounts: AccountShare[]
   /** Link pages that send to the creator but belong to none of the accounts. */
   other: { visitors: number | null; clicks: number | null } | null
-  /** New subs no account's tracked link accounts for. */
+  /** OnlyFans links without an account that brought subs that day. */
+  links: LinkShare[]
+  /** New subs neither an account nor any known link accounts for. */
   untracked_subs: number | null
 }
 
@@ -41,6 +51,7 @@ export interface CreatorTable {
   /** The same split summed over the range, biggest contributor first. */
   accounts: (AccountShare & { share: number | null })[]
   other: { visitors: number | null; clicks: number | null } | null
+  links: (LinkShare & { share: number | null })[]
   untracked_subs: number | null
   untracked_share: number | null
 }
@@ -69,6 +80,8 @@ export function buildCreatorTable(input: {
   const sums = new Map<string, AccountShare>(
     accounts.map(a => [a.id, { account: a, views: null, visitors: null, clicks: null, subs: null }]),
   )
+  const otherLinks = creator?.other_links || []
+  const linkSums = new Map<string, number | null>(otherLinks.map(l => [l.id, null]))
   let otherVisitors: number | null = null
   let otherClicks: number | null = null
   let totalViews: number | null = null
@@ -89,6 +102,7 @@ export function buildCreatorTable(input: {
     let clicks: number | null = null
     let tracked: number | null = null
     const split: AccountShare[] = []
+    const links: LinkShare[] = []
     let other: CreatorDay['other'] = null
 
     if (i !== undefined) {
@@ -111,6 +125,13 @@ export function buildCreatorTable(input: {
         sum.visitors = addNullable(sum.visitors, part.visitors)
         sum.clicks = addNullable(sum.clicks, part.clicks)
         sum.subs = addNullable(sum.subs, part.subs)
+      }
+      for (const l of otherLinks) {
+        const v = l.subs[i] ?? null
+        if (v === null) continue
+        linkSums.set(l.id, addNullable(linkSums.get(l.id) ?? null, v))
+        tracked = addNullable(tracked, v)
+        if (v > 0) links.push({ id: l.id, name: l.name, code: l.code, subs: v })
       }
       if (hasOther && creator) {
         other = { visitors: creator.other_visitors[i] ?? null, clicks: creator.other_clickers[i] ?? null }
@@ -145,6 +166,7 @@ export function buildCreatorTable(input: {
       sub_rate: rate(entered, clicks),
       accounts: split,
       other,
+      links: links.sort((a, b) => (b.subs ?? 0) - (a.subs ?? 0)),
       untracked_subs: untracked,
     })
   }
@@ -157,6 +179,11 @@ export function buildCreatorTable(input: {
       .map(s => ({ ...s, share: rate(s.subs, comparedSubs) }))
       .sort((a, b) => (b.subs ?? -1) - (a.subs ?? -1) || (b.clicks ?? -1) - (a.clicks ?? -1)),
     other: hasOther ? { visitors: otherVisitors, clicks: otherClicks } : null,
+    links: otherLinks
+      .map(l => ({ id: l.id, name: l.name, code: l.code, subs: linkSums.get(l.id) ?? null }))
+      .filter(l => (l.subs ?? 0) > 0)
+      .map(l => ({ ...l, share: rate(l.subs, comparedSubs) }))
+      .sort((a, b) => (b.subs ?? 0) - (a.subs ?? 0)),
     untracked_subs: untrackedTotal,
     untracked_share: rate(untrackedTotal, comparedSubs),
   }

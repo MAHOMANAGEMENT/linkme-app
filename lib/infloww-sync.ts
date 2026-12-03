@@ -79,7 +79,57 @@ export interface LinkPassResult {
   linksMissing: string[]
   /** Creators with no resolvable Infloww counterpart. */
   creatorsSkipped: string[]
+  /** Rows written to infloww_link_totals (every link, connected or not). */
+  totalsWritten: number
   errors: string[]
+}
+
+/** The nightly cron splits the roster so one invocation stays inside its time. */
+export interface LinkPassOptions {
+  /** Which slice of the roster (0-based) out of `parts`. */
+  part?: number
+  parts?: number
+}
+
+/** Infloww hands out a year of links at most. */
+const FULL_LOOKBACK_DAYS = 365
+
+/**
+ * Rows for infloww_link_totals: every tracking link Infloww returned for a
+ * creator, with its cumulative counters as of now. Pure.
+ */
+export function linkTotalRows(creatorId: string, links: InflowwLink[], date: string, nowIso: string) {
+  return links.map(l => ({
+    creator_id: creatorId,
+    infloww_link_id: l.id,
+    date,
+    name: l.name || null,
+    code: l.code || null,
+    click_count: l.clickCount,
+    sub_count: l.subCount,
+    link_created_at: l.createdTime,
+    captured_at: nowIso,
+  }))
+}
+
+/**
+ * Record all of one creator's tracking links for today — unless today already
+ * has a reading, which the nightly run owns. For checking the nightly job on
+ * one creator without touching the connected links' daily numbers.
+ */
+export async function snapshotCreatorLinkTotals(creatorId: string): Promise<{ links: number; written: boolean }> {
+  const supabase = createServerSupabaseClient()
+  const cfg = await getInflowwConfig()
+  const inflowwCreatorId = await resolveInflowwCreatorId(creatorId, cfg)
+  if (!inflowwCreatorId) throw new Error('This creator is not matched to an Infloww account')
+  const links = await listTrackingLinks(cfg, inflowwCreatorId, FULL_LOOKBACK_DAYS)
+  const rows = linkTotalRows(creatorId, links, dayString(), new Date().toISOString())
+  if (rows.length === 0) return { links: 0, written: false }
+  const { error } = await supabase
+    .from('infloww_link_totals')
+    .upsert(rows, { onConflict: 'creator_id,infloww_link_id,date', ignoreDuplicates: true })
+  if (error) throw new Error(error.message)
+  return { links: rows.length, written: true }
 }
 
 /**
@@ -121,14 +171,22 @@ function dayString(offsetDays = 0): string {
  * listTrackingLinks returns them newest-first.
  *
  * Pass `creatorId` to limit the pass to one creator.
+ *
+ * The nightly cron passes `opts.part` / `opts.parts` instead. Those runs walk
+ * the full year for each of their creators and also record EVERY link's
+ * counters in infloww_link_totals — connected or not — which is what lets a
+ * creator's subs be split by link name. A full year for the whole roster is
+ * ~12 requests per creator against 55 a minute, hence the slices. On-demand
+ * runs skip that table: a second reading the same day would cut the day short.
  */
-export async function runInflowwLinkPass(creatorId?: string): Promise<LinkPassResult> {
+export async function runInflowwLinkPass(creatorId?: string, opts: LinkPassOptions = {}): Promise<LinkPassResult> {
   const supabase = createServerSupabaseClient()
   const result: LinkPassResult = {
     creatorsChecked: 0, linksSeen: 0, newlyConnected: [],
     snapshotsWritten: 0, dailyRowsWritten: 0,
-    linksMissing: [], creatorsSkipped: [], errors: [],
+    linksMissing: [], creatorsSkipped: [], totalsWritten: 0, errors: [],
   }
+  const nightly = !creatorId && typeof opts.parts === 'number' && opts.parts > 0
 
   let cfg: InflowwConfig
   try {
@@ -140,8 +198,14 @@ export async function runInflowwLinkPass(creatorId?: string): Promise<LinkPassRe
 
   let creatorQuery = supabase.from('creators').select('id, display_name').eq('is_active', true)
   if (creatorId) creatorQuery = creatorQuery.eq('id', creatorId)
-  const { data: creators } = await creatorQuery
-  if (!creators || creators.length === 0) return result
+  const { data: allCreators } = await creatorQuery
+  let creators = allCreators || []
+  if (nightly) {
+    const parts = opts.parts as number
+    const part = ((opts.part ?? 0) % parts + parts) % parts
+    creators = [...creators].sort((a, b) => a.id.localeCompare(b.id)).filter((_, i) => i % parts === part)
+  }
+  if (creators.length === 0) return result
 
   const creatorIds = creators.map(c => c.id)
 
@@ -180,7 +244,7 @@ export async function runInflowwLinkPass(creatorId?: string): Promise<LinkPassRe
     const creatorLinks = linksByCreator.get(creator.id) || []
     const bound = creatorLinks.filter(l => l.infloww_link_id)
     // Nothing to bind and nothing to refresh.
-    if (creatorAccounts.length === 0 && bound.length === 0) continue
+    if (!nightly && creatorAccounts.length === 0 && bound.length === 0) continue
 
     const inflowwCreatorId = resolved.get(creator.id)
     if (!inflowwCreatorId) {
@@ -191,7 +255,9 @@ export async function runInflowwLinkPass(creatorId?: string): Promise<LinkPassRe
 
     // One fetch, wide enough for both halves: back to the oldest link we
     // already track, or the discovery window when we track none yet.
-    const lookback = bound.length > 0 ? lookbackFor(bound) : DISCOVERY_LOOKBACK_DAYS
+    const lookback = nightly
+      ? FULL_LOOKBACK_DAYS
+      : bound.length > 0 ? lookbackFor(bound) : DISCOVERY_LOOKBACK_DAYS
     let links: InflowwLink[]
     try {
       links = await listTrackingLinks(cfg, inflowwCreatorId, lookback)
@@ -201,6 +267,17 @@ export async function runInflowwLinkPass(creatorId?: string): Promise<LinkPassRe
     }
     result.linksSeen += links.length
     const liveById = new Map(links.map(l => [l.id, l]))
+
+    // Every link of the creator, connected or not (nightly runs only).
+    if (nightly && links.length > 0) {
+      const { error: totalsErr } = await supabase
+        .from('infloww_link_totals')
+        .upsert(linkTotalRows(creator.id, links, today, new Date().toISOString()), {
+          onConflict: 'creator_id,infloww_link_id,date',
+        })
+      if (totalsErr) result.errors.push(`${creator.display_name} (all links): ${totalsErr.message}`)
+      else result.totalsWritten += links.length
+    }
 
     // ── 1. Bind anything new ──
     const claimed = new Set(bound.map(l => String(l.infloww_link_id)))

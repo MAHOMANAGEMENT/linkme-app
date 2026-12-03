@@ -163,7 +163,7 @@ export default function FunnelDaily({ data, group, metric, span, query, loading 
       </div>
       <p className={`text-[11.5px] leading-relaxed ${text3}`}>
         {LABELS[metric]} per day, newest first. Days are UTC; the newest complete day is yesterday. “–” means not measured, not zero.
-        {metric === 'subs' && group === 'creator' && ' Creator rows are all new subs as entered on Conversions. Account rows are the subs that came through the account’s tracked OnlyFans link; “Not tracked” is the rest.'}
+        {metric === 'subs' && group === 'creator' && ' Creator rows are all new subs as entered on Conversions. Account rows are the subs that came through the account’s connected OnlyFans link; OnlyFans links without an account are listed by name, and “Not tracked” is what no link explains.'}
         {metric === 'subs' && group !== 'creator' && ' Only subs that came through an account’s tracked OnlyFans link are counted here — switch to “By creator” for all subs.'}
         {metric === 'views' && ' Views are counted on reels from the last 7 days and only for accounts Instagram shows to logged-out visitors.'}
       </p>

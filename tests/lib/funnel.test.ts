@@ -206,7 +206,7 @@ import type { FunnelData } from '@/lib/funnel'
 describe('buildDailyRows', () => {
   const acc = (id: string, username: string, creator_id: string, manager: string | null, subs: (number | null)[], visitors: (number | null)[]) => ({
     id, username, platform: 'instagram', status: 'ok', manager, creator_id,
-    link: null, pages: [], views: [null, null, null], visitors, clickers: [null, null, null], clicks: [null, null, null],
+    link: null, link_mismatch: null, pages: [], views: [null, null, null], visitors, clickers: [null, null, null], clicks: [null, null, null],
     of_clicks: [null, null, null], subs, posts: [null, null, null],
   })
   const data: FunnelData = {
@@ -220,9 +220,9 @@ describe('buildDailyRows', () => {
       acc('a3', 'sophiaawesst', 'c-sophia', 'Felix', [null, null, null], [10, 10, 10]),
     ],
     creators: [
-      { id: 'c-lily', name: 'Lily', avatar_url: null, other_pages: [{ source: 'linkhub', page_key: 'x.com/lily', url: null, origin: 'creator' }], other_visitors: [50, 40, 30], other_clickers: [5, 4, 3], total_subs: [20, null, 8] },
-      { id: 'c-sophia', name: 'Sophia', avatar_url: null, other_pages: [], other_visitors: [null, null, null], other_clickers: [null, null, null], total_subs: [null, null, null] },
-      { id: 'c-empty', name: 'Nobody', avatar_url: null, other_pages: [], other_visitors: [null, null, null], other_clickers: [null, null, null], total_subs: [null, null, null] },
+      { id: 'c-lily', name: 'Lily', avatar_url: null, other_pages: [{ source: 'linkhub', page_key: 'x.com/lily', url: null, origin: 'creator', of_code: null }], other_visitors: [50, 40, 30], other_clickers: [5, 4, 3], total_subs: [20, null, 8], other_links: [] },
+      { id: 'c-sophia', name: 'Sophia', avatar_url: null, other_pages: [], other_visitors: [null, null, null], other_clickers: [null, null, null], total_subs: [null, null, null], other_links: [] },
+      { id: 'c-empty', name: 'Nobody', avatar_url: null, other_pages: [], other_visitors: [null, null, null], other_clickers: [null, null, null], total_subs: [null, null, null], other_links: [] },
     ],
   }
 
@@ -231,7 +231,7 @@ describe('buildDailyRows', () => {
     const lily = rows.find(r => r.name === 'Lily')!
     // Entered totals where there are any; the tracked sum on the day without one.
     expect(lily.values).toEqual([20, 7, 8])
-    expect(lily.children!.map(c => c.name)).toEqual(['@ohitsliily', '@misslilybrown', 'Not tracked to an account'])
+    expect(lily.children!.map(c => c.name)).toEqual(['@ohitsliily', '@misslilybrown', 'Not tracked to any link'])
     const rest = lily.children!.find(c => c.rest)!
     // 20 − (5+1); no total entered; 8 − (9+2) never goes negative.
     expect(rest.values).toEqual([14, null, 0])
@@ -318,7 +318,7 @@ import { buildCreatorTable } from '@/lib/creator-funnel'
 
 describe('buildCreatorTable', () => {
   const acc = (id: string, username: string, s: { views: (number | null)[]; visitors: (number | null)[]; clickers: (number | null)[]; subs: (number | null)[] }) => ({
-    id, username, platform: 'instagram', status: 'ok', manager: null, creator_id: 'c-lily', link: null, pages: [],
+    id, username, platform: 'instagram', status: 'ok', manager: null, creator_id: 'c-lily', link: null, link_mismatch: null, pages: [],
     clicks: [null, null], of_clicks: [null, null], posts: [null, null], ...s,
   })
   const funnel: FunnelData = {
@@ -332,7 +332,7 @@ describe('buildCreatorTable', () => {
       { ...acc('x', 'someoneelse', { views: [9, 9], visitors: [9, 9], clickers: [9, 9], subs: [9, 9] }), creator_id: 'c-other' },
     ],
     creators: [
-      { id: 'c-lily', name: 'Lily', avatar_url: null, other_pages: [{ source: 'linkhub', page_key: 'x.com/lily', url: null, origin: 'creator' }], other_visitors: [20, 10], other_clickers: [10, 5], total_subs: [20, 10] },
+      { id: 'c-lily', name: 'Lily', avatar_url: null, other_pages: [{ source: 'linkhub', page_key: 'x.com/lily', url: null, origin: 'creator', of_code: null }], other_visitors: [20, 10], other_clickers: [10, 5], total_subs: [20, 10], other_links: [{ id: 'L24', name: 'old main link', code: '24', subs: [5, null], of_clicks: [50, null] }] },
     ],
   }
   const table = buildCreatorTable({
@@ -356,7 +356,9 @@ describe('buildCreatorTable', () => {
   it('splits each day by account and leaves the rest as untracked', () => {
     const day = table.days[2]
     expect(day.accounts.map(a => [a.account.username, a.subs])).toEqual([['ohitsliily', 6], ['misslilybrown', 2]])
-    expect(day.untracked_subs).toBe(12)
+    // 20 entered − 8 through accounts − 5 through a link nobody is connected to.
+    expect(day.links).toEqual([{ id: 'L24', name: 'old main link', code: '24', subs: 5 }])
+    expect(day.untracked_subs).toBe(7)
   })
 
   it('sums the split over the range with each account’s share of all subs', () => {
@@ -364,8 +366,11 @@ describe('buildCreatorTable', () => {
     expect(table.accounts.map(a => [a.account.username, a.subs])).toEqual([['ohitsliily', 10], ['misslilybrown', 2]])
     // Shares are taken over the days that have both numbers: 30 subs, not 33.
     expect(table.accounts[0].share).toBeCloseTo(10 / 30)
-    expect(table.untracked_subs).toBe(18)
-    expect(table.untracked_share).toBeCloseTo(18 / 30)
+    expect(table.links).toHaveLength(1)
+    expect(table.links[0]).toMatchObject({ name: 'old main link', subs: 5 })
+    expect(table.links[0].share).toBeCloseTo(5 / 30)
+    expect(table.untracked_subs).toBe(13)
+    expect(table.untracked_share).toBeCloseTo(13 / 30)
     expect(table.other).toEqual({ visitors: 30, clicks: 15 })
   })
 
@@ -373,5 +378,52 @@ describe('buildCreatorTable', () => {
     const bare = buildCreatorTable({ funnel: null, creatorId: 'c-lily', from: '2026-12-01', to: '2026-12-02', subs: { '2026-12-02': 10 } })
     expect(bare.days).toHaveLength(1)
     expect(bare.days[0]).toMatchObject({ new_subs: 10, views: null, accounts: [] })
+  })
+})
+
+describe('links without an account', () => {
+  const days = ['2026-12-01', '2026-12-02']
+  const total = (id: string, date: string, subs: number, at: string, creator = 'c-lily') => ({
+    creator_id: creator, infloww_link_id: id, date, name: `link ${id}`, code: id.replace('L', ''),
+    sub_count: subs, click_count: subs * 10, captured_at: at,
+  })
+  const pages = [page('ohitsliily.com/ohitsliily', 'https://onlyfans.com/lilyybrown/c99')]
+  const owners = resolvePageOwners({ pages, accounts, links, creators, overrides: [] })
+  const build = (linkTotals: ReturnType<typeof total>[]) => buildFunnel({
+    days, creators, accounts, links, pages, owners, includeOrphans: true, nowIso: '2026-12-03T06:00:00.000Z',
+    pageDaily: [], viewsDaily: [], linkDaily: [], creatorDaily: [], linkTotals,
+  })
+
+  it('books the difference of two nightly readings on the earlier day', () => {
+    const f = build([
+      total('L24', '2026-12-01', 1000, '2026-12-01T04:30:00Z'),
+      total('L24', '2026-12-02', 1040, '2026-12-02T04:31:00Z'),
+      total('L24', '2026-12-03', 1055, '2026-12-03T04:30:00Z'),
+    ])
+    const lily = f.creators.find(c => c.id === 'c-lily')!
+    expect(lily.other_links).toHaveLength(1)
+    expect(lily.other_links[0]).toMatchObject({ id: 'L24', name: 'link L24', subs: [40, 15], of_clicks: [400, 150] })
+  })
+
+  it('skips a day whose readings are not about a day apart, and links that are connected', () => {
+    const f = build([
+      // An afternoon reading followed by the nightly one: only 14 hours.
+      total('L24', '2026-12-01', 1000, '2026-12-01T14:00:00Z'),
+      total('L24', '2026-12-02', 1040, '2026-12-02T04:30:00Z'),
+      total('L24', '2026-12-03', 1055, '2026-12-03T04:30:00Z'),
+      // inf-l-ohits is the Infloww id of a connected link.
+      total('inf-l-ohits', '2026-12-02', 500, '2026-12-02T04:30:00Z'),
+      total('inf-l-ohits', '2026-12-03', 600, '2026-12-03T04:30:00Z'),
+    ])
+    const lily = f.creators.find(c => c.id === 'c-lily')!
+    expect(lily.other_links.map(l => l.id)).toEqual(['L24'])
+    expect(lily.other_links[0].subs).toEqual([null, 15])
+  })
+
+  it('flags an account whose connected link is not the one its page sends to', () => {
+    const a = build([]).accounts.find(x => x.id === 'a-ohits')!
+    expect(a.pages[0]).toMatchObject({ origin: 'name', of_code: '99' })
+    expect(a.link_mismatch).toEqual({ connected: '36', page: '99' })
+    expect(build([]).accounts.find(x => x.id === 'a-miss')!.link_mismatch).toBeNull()
   })
 })

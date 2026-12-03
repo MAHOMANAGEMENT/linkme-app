@@ -99,6 +99,17 @@ export interface CreatorDailyRow {
   new_subs: number | null
 }
 
+export interface LinkTotalRow {
+  creator_id: string
+  infloww_link_id: string
+  date: string
+  name: string | null
+  code: string | null
+  sub_count: number | null
+  click_count: number | null
+  captured_at: string
+}
+
 export interface PostRow {
   social_account_id: string
   post_timestamp: string | null
@@ -259,6 +270,17 @@ export interface FunnelPageInfo {
   page_key: string
   url: string | null
   origin: PageOrigin
+  /** The campaign code of the OnlyFans link the page sends to (`36` for …/c36). */
+  of_code: string | null
+}
+
+/** An OnlyFans tracking link of the creator that no account is connected to. */
+export interface FunnelOtherLink {
+  id: string
+  name: string
+  code: string | null
+  subs: Series
+  of_clicks: Series
 }
 
 /** One value per funnel day. null = nothing was measured, which is not 0. */
@@ -272,6 +294,8 @@ export interface FunnelAccount {
   manager: string | null
   creator_id: string
   link: { id: string; label: string; bound: boolean; code: string | null } | null
+  /** Set when the connected OnlyFans link is not the one the account's link page sends to. */
+  link_mismatch: { connected: string; page: string } | null
   pages: FunnelPageInfo[]
   views: Series
   visitors: Series
@@ -293,6 +317,8 @@ export interface FunnelCreator {
   other_clickers: Series
   /** Every new sub of the creator, whatever link it came through. */
   total_subs: Series
+  /** Subs through OnlyFans links no account is connected to, by link. */
+  other_links: FunnelOtherLink[]
 }
 
 export interface FunnelUnassignedPage {
@@ -336,6 +362,8 @@ export function buildFunnel(input: {
   creatorDaily: CreatorDailyRow[]
   /** Posts with their publishing time, for output per day. */
   posts?: PostRow[]
+  /** Daily counters of every Infloww link, connected or not. */
+  linkTotals?: LinkTotalRow[]
   /** Saved answers to the shadowban question. */
   checks?: ReachCheck[]
   /** Show pages with no creator at all (only for users who may see everything). */
@@ -347,12 +375,16 @@ export function buildFunnel(input: {
   const empty = (): Series => days.map(() => null)
 
   const pageByRef = new Map(input.pages.map(p => [pageRef(p.source, p.page_key), p]))
-  const info = (o: PageOwner): FunnelPageInfo => ({
-    source: o.source,
-    page_key: o.page_key,
-    url: pageByRef.get(pageRef(o.source, o.page_key))?.url ?? null,
-    origin: o.origin,
-  })
+  const info = (o: PageOwner): FunnelPageInfo => {
+    const page = pageByRef.get(pageRef(o.source, o.page_key))
+    return {
+      source: o.source,
+      page_key: o.page_key,
+      url: page?.url ?? null,
+      origin: o.origin,
+      of_code: parseOfLink(page?.destination_url)?.code ?? null,
+    }
+  }
 
   // One tracking link per account; prefer the one bound to Infloww.
   const linkByAccount = new Map<string, FunnelLinkRow>()
@@ -375,6 +407,7 @@ export function buildFunnel(input: {
       link: link
         ? { id: link.id, label: link.label, bound: !!link.infloww_link_id, code: link.infloww_code }
         : null,
+      link_mismatch: null,
       pages: [],
       views: empty(),
       visitors: empty(),
@@ -398,6 +431,7 @@ export function buildFunnel(input: {
       other_visitors: empty(),
       other_clickers: empty(),
       total_subs: empty(),
+      other_links: [],
     })
   }
 
@@ -499,6 +533,55 @@ export function buildFunnel(input: {
     const creator = creators.get(row.creator_id)
     if (i === undefined || !creator || row.new_subs === null || row.new_subs === undefined) continue
     add(creator.total_subs, i, num(row.new_subs))
+  }
+
+  // A connected link that differs from the one the account's own link page
+  // sends to is almost always an old link left connected.
+  for (const account of Array.from(accounts.values())) {
+    const connected = account.link?.bound ? String(account.link.code ?? '').replace(/^c/i, '') : ''
+    if (!connected) continue
+    const other = account.pages.find(p => p.of_code && p.of_code !== connected)
+    if (other?.of_code) account.link_mismatch = { connected, page: other.of_code }
+  }
+
+  // Links nobody is connected to. A day is the difference between two
+  // consecutive readings; readings that are not about a day apart (a manual
+  // reading in the afternoon, a missed night) are skipped rather than booked.
+  const connectedIds = new Set(input.links.map(l => l.infloww_link_id).filter(Boolean).map(String))
+  const byLink = new Map<string, LinkTotalRow[]>()
+  for (const row of input.linkTotals || []) {
+    if (connectedIds.has(String(row.infloww_link_id))) continue
+    const key = `${row.creator_id}:${row.infloww_link_id}`
+    byLink.set(key, [...(byLink.get(key) || []), row])
+  }
+  for (const rows of Array.from(byLink.values())) {
+    const creator = creators.get(rows[0].creator_id)
+    if (!creator) continue
+    rows.sort((a, b) => a.date.localeCompare(b.date))
+    const subs = empty()
+    const clicks = empty()
+    let any = false
+    for (let k = 1; k < rows.length; k++) {
+      const prev = rows[k - 1]
+      const cur = rows[k]
+      if (shiftDay(prev.date, 1) !== cur.date) continue
+      const hours = (Date.parse(cur.captured_at) - Date.parse(prev.captured_at)) / 3_600_000
+      if (!(hours >= 18 && hours <= 30)) continue
+      const i = dayIndex.get(prev.date)
+      if (i === undefined) continue
+      subs[i] = Math.max(0, num(cur.sub_count) - num(prev.sub_count))
+      clicks[i] = Math.max(0, num(cur.click_count) - num(prev.click_count))
+      if ((subs[i] as number) > 0) any = true
+    }
+    if (!any) continue
+    const last = rows[rows.length - 1]
+    creator.other_links.push({
+      id: String(last.infloww_link_id),
+      name: last.name || `Link ${last.code ?? last.infloww_link_id}`,
+      code: last.code,
+      subs,
+      of_clicks: clicks,
+    })
   }
 
   const accountList = Array.from(accounts.values()).sort((a, b) => a.username.localeCompare(b.username))
@@ -625,7 +708,25 @@ export async function loadFunnel(opts: {
     return error ? [] : ((data || []) as ReachCheck[])
   }
 
-  const [pageDaily, viewsDaily, linkDaily, creatorDaily, posts, checks] = await Promise.all([
+  // Only links that ever brought a sub; the dead ones would be most of the rows.
+  async function loadLinkTotals(): Promise<LinkTotalRow[]> {
+    if (creatorIds.length === 0) return []
+    return fetchAll<LinkTotalRow>((a, b) =>
+      supabase
+        .from('infloww_link_totals')
+        .select('creator_id, infloww_link_id, date, name, code, sub_count, click_count, captured_at')
+        .in('creator_id', creatorIds)
+        .gt('sub_count', 0)
+        .gte('date', from)
+        .lte('date', shiftDay(to, 1))
+        .order('date')
+        .order('creator_id')
+        .order('infloww_link_id')
+        .range(a, b),
+    )
+  }
+
+  const [pageDaily, viewsDaily, linkDaily, creatorDaily, posts, checks, linkTotals] = await Promise.all([
     fetchAll<PageDailyRow>((a, b) =>
       supabase
         .from('link_page_daily')
@@ -678,6 +779,8 @@ export async function loadFunnel(opts: {
         ),
     loadPosts().catch(() => [] as PostRow[]),
     loadChecks(),
+    // The table arrives with its own migration; without it, no extra links.
+    loadLinkTotals().catch(() => [] as LinkTotalRow[]),
   ])
 
   // slt.bio pages have no row in link_pages (its API reports traffic only), so
@@ -695,7 +798,7 @@ export async function loadFunnel(opts: {
 
   return buildFunnel({
     days, creators, accounts, links, pages, owners,
-    pageDaily, viewsDaily, linkDaily, creatorDaily, posts, checks,
+    pageDaily, viewsDaily, linkDaily, creatorDaily, posts, checks, linkTotals,
     includeOrphans: scope === null,
     nowIso,
   })

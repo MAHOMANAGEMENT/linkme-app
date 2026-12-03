@@ -9,8 +9,16 @@
       "schedule": "10 5 * * *"
     },
     {
-      "path": "/api/cron/infloww-links",
+      "path": "/api/cron/infloww-links/0",
       "schedule": "30 4 * * *"
+    },
+    {
+      "path": "/api/cron/infloww-links/1",
+      "schedule": "36 4 * * *"
+    },
+    {
+      "path": "/api/cron/infloww-links/2",
+      "schedule": "42 4 * * *"
     },
     {
       "path": "/api/cron/revenue-cache",

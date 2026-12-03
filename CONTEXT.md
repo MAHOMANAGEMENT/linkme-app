@@ -148,7 +148,7 @@ Each IG account carries one OnlyFans tracking link in its bio. Infloww counts th
 
 The `infloww_*` columns sit **beside** the hand-entered ones and never overwrite them — the upsert names only those columns, so `views` / `profile_views` / `link_clicks` survive a sync untouched.
 
-Runs nightly via `/api/cron/infloww-links` (`30 4 * * *`, after Infloww's ~2h link lag settles), or on demand via `POST /api/admin/infloww/sync-links` (`{creator_id?}`; omitting it is super-admin only).
+Runs nightly via `/api/cron/infloww-links/0..2` (`30/36/42 4 * * *`, after Infloww's ~2h link lag settles), or on demand via `POST /api/admin/infloww/sync-links` (`{creator_id?}`; omitting it is super-admin only).
 
 The Overview flags **live accounts with no Infloww-bound link** — their clicks and subs cannot be attributed. Accounts Instagram has already removed are excluded: they need replacing, not a link. Social Accounts has a matching **OF Link** column and Linked / No link filters.
 
@@ -177,6 +177,12 @@ Reel views → link page visitors → visitors who clicked → new subs, per Ins
 **Reach drops** (`lib/funnel-alerts.ts`, `FunnelAlerts.tsx`): the shadowban check. An account is flagged when its last 3 complete days average at most half of the 7 days before while it kept posting (output per day from `social_posts.post_timestamp`, only for accounts with status `ok`). The number is reel views per day once an account has enough view history, link page visitors per day until then. Removed accounts, tiny numbers and drops that come with less output are not flagged. The answer (yes / no, other cause / will check) is stored in `reach_drop_checks` with the user's name via `POST /api/admin/funnel/reach-check`; migration `20261203170000_reach_drop_checks.sql`.
 
 **Conversions → Creator table** (`CreatorFunnelTable.tsx`, `lib/creator-funnel.ts`) reads the same data for one creator (`GET /api/admin/funnel?creator=<id>&days=`): new subs stay hand-entered (`creator_daily`), while views, link visitors and link clicks are summed from the creator's accounts and link pages instead of being typed into `link_daily`. A day opens into its accounts; the same split, with each account's share of subs, is summed over the range. "Profile views" is gone from that table — nothing measures it.
+
+**All OnlyFans links, not only the connected ones.** `infloww_link_totals` holds the cumulative counters of every tracking link of a creator per day (written by the nightly pass only). In the funnel a link no account is connected to appears by name under its creator (`FunnelCreator.other_links`), so "not tracked" shrinks to what no link explains. A day is the difference of two consecutive readings and is skipped unless they are 18–30 hours apart. The nightly pass is three cron entries (`/api/cron/infloww-links/0..2`, six minutes apart), each walking a full year of links for a third of the creators; Infloww does not return links older than a year. `POST /api/admin/infloww/link-totals` records one creator on demand (super-admin, never overwrites the nightly reading).
+
+**"wrong OF link?"** marks an account whose connected link's code differs from the code its own link page sends to (`FunnelAccount.link_mismatch`) — usually an old link left connected.
+
+**Daily new subs stay hand-entered.** Infloww has no "new subs per day"; summing every reachable link covered 63 % of Sophia's entered subs over a year (subs without a link, links older than a year).
 
 **Manager** is `social_accounts.manager` (free text — a manager need not be a dashboard user). Super-admins edit it inline under "All accounts" (`POST /api/admin/funnel/manager`).
 

@@ -116,7 +116,14 @@ export default function CreatorFunnelTable({ creators, creatorDaily, expectation
         <a href={`https://instagram.com/${a.username}`} target="_blank" rel="noreferrer" className="hover:underline">@{a.username}</a>
         {a.status === 'removed' && <span className="ml-2 inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-500/10 text-rose-500">gone</span>}
         {a.pages.length === 0 && badge('no link page', 'No link page is matched to this account — visitors and clicks are missing')}
-        {!a.link?.bound && badge('no OF link', 'No Infloww tracking link is connected — its subs cannot be counted')}
+        {!a.link?.bound && badge('no OF link', (() => {
+          const code = a.pages.find(p => p.of_code)?.of_code
+          return `No Infloww tracking link is connected — its subs cannot be counted${code ? `. Its link page sends to c${code}` : ''}`
+        })())}
+        {a.link_mismatch && badge(
+          'wrong OF link?',
+          `Connected to c${a.link_mismatch.connected}, but its link page sends to c${a.link_mismatch.page}. Connect that link on the Links page`,
+        )}
       </>
     )
   }
@@ -209,9 +216,21 @@ export default function CreatorFunnelTable({ creators, creatorDaily, expectation
                   <td className={`${td} pr-5 ${text3}`}>—</td>
                 </tr>
               )}
+              {table.links.map(l => (
+                <tr key={l.id} className={`border-t ${border}`}>
+                  <td className={`px-3 pl-5 py-2 text-[12.5px] ${text2}`}>
+                    OF link “{l.name}”{l.code ? ` (c${l.code})` : ''} <span className={text3}>· not connected to an account</span>
+                  </td>
+                  <td className={`${td} ${text3}`}>—</td>
+                  <td className={`${td} ${text3}`}>—</td>
+                  <td className={`${td} ${text3}`}>—</td>
+                  <td className={`${td} font-medium ${text2}`}>{num(l.subs)}</td>
+                  <td className={`${td} pr-5 ${text2}`}>{pct(l.share)}</td>
+                </tr>
+              ))}
               {table.untracked_subs !== null && (
                 <tr className={`border-t ${border}`}>
-                  <td className={`px-3 pl-5 py-2 text-[12.5px] ${text2}`}>Subs not tracked to an account</td>
+                  <td className={`px-3 pl-5 py-2 text-[12.5px] ${text2}`}>Subs not tracked to any link</td>
                   <td className={`${td} ${text3}`}>—</td>
                   <td className={`${td} ${text3}`}>—</td>
                   <td className={`${td} ${text3}`}>—</td>
@@ -286,9 +305,22 @@ export default function CreatorFunnelTable({ creators, creatorDaily, expectation
                       <td className={`${td} pr-5 ${text3}`}>—</td>
                     </tr>
                   )}
+                  {isOpen && d.links.map(l => (
+                    <tr key={l.id} className={`border-t ${border} ${subBg}`}>
+                      <td className={`px-3 pl-12 py-1.5 text-[12px] ${text2}`}>
+                        OF link “{l.name}”{l.code ? ` (c${l.code})` : ''} <span className={text3}>· no account</span>
+                      </td>
+                      <td className={`${td} ${text3}`}>—</td>
+                      <td className={`${td} ${text3}`}>—</td>
+                      <td className={`${td} ${text3}`}>—</td>
+                      <td className={`${td} ${text3}`}>—</td>
+                      <td className={`${td} ${text2}`}>{num(l.subs)}</td>
+                      <td className={`${td} pr-5 ${text3}`}>—</td>
+                    </tr>
+                  ))}
                   {isOpen && d.untracked_subs !== null && (
                     <tr className={`border-t ${border} ${subBg}`}>
-                      <td className={`px-3 pl-12 py-1.5 text-[12px] ${text2}`}>Subs not tracked to an account</td>
+                      <td className={`px-3 pl-12 py-1.5 text-[12px] ${text2}`}>Subs not tracked to any link</td>
                       <td className={`${td} ${text3}`}>—</td>
                       <td className={`${td} ${text3}`}>—</td>
                       <td className={`${td} ${text3}`}>—</td>
@@ -305,7 +337,7 @@ export default function CreatorFunnelTable({ creators, creatorDaily, expectation
       </Card>
 
       <p className={`mt-3 text-[11.5px] leading-relaxed ${text3}`}>
-        New subs are entered per creator. Views, link visitors and link clicks are added up automatically from the creator’s Instagram accounts and link pages; they arrive the morning after, so today stays empty. Click a day to see which account brought what. Account subs are those through the account’s tracked OnlyFans link — the rest is “not tracked”. “—” means not measured.
+        New subs are entered per creator. Views, link visitors and link clicks are added up automatically from the creator’s Instagram accounts and link pages; they arrive the morning after, so today stays empty. Click a day to see which account brought what. Account subs are those through the account’s connected OnlyFans link; OnlyFans links without an account are listed by name, and what no link explains is “not tracked”. “—” means not measured.
       </p>
     </>
   )

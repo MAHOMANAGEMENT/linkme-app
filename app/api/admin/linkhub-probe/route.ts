@@ -37,48 +37,42 @@ export async function GET() {
   const key = process.env.LINKHUB_API_KEY
   if (!key) return NextResponse.json({ error: 'LINKHUB_API_KEY is not set' }, { status: 500 })
 
-  const auths: Record<string, Record<string, string>> = {
-    'x-api-key': { 'x-api-key': key },
-    bearer: { Authorization: `Bearer ${key}` },
-    'authorization-raw': { Authorization: key },
-    'api-key': { 'api-key': key },
-    apikey: { apikey: key },
-    'x-linkhub-key': { 'x-linkhub-key': key },
-    'x-api-token': { 'x-api-token': key },
-  }
-  const paths = ['/api/stats', '/api/stats/pages', '/api/admin/stats', '/api/admin/pages']
-  const queries = ['', '?range=yesterday', '?range=30d']
-
+  const queries = ['?range=30d', '?range=60d', '?range=90d', '?range=today', '?from=2026-11-01&to=2026-11-03', '?days=3']
   const results: unknown[] = []
-  let working: string | null = null
+  const working = 'x-api-key /api/stats/pages'
 
-  const ask = async (path: string, authName: string, query: string) => {
+  for (const query of queries) {
     try {
-      const res = await fetch(`${BASE}${path}${query}`, { headers: auths[authName], cache: 'no-store' })
+      const res = await fetch(`${BASE}/api/stats/pages${query}`, { headers: { 'x-api-key': key }, cache: 'no-store' })
       const text = await res.text()
-      let body: unknown
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let json: any = null
       try {
-        body = shape(JSON.parse(text))
+        json = JSON.parse(text)
       } catch {
-        body = text.slice(0, 120)
+        /* not JSON */
       }
-      results.push({ path, auth: authName, query, status: res.status, bytes: text.length, body: res.ok ? body : undefined, err: res.ok ? undefined : body })
-      return res.ok
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const pages: any[] = Array.isArray(json?.pages) ? json.pages : []
+      const withDaily = pages.filter(p => Array.isArray(p?.daily) && p.daily.length > 0)
+      const sample = withDaily[0]
+      results.push({
+        query,
+        status: res.status,
+        bytes: text.length,
+        range: json?.range,
+        timezone: json?.timezone,
+        topKeys: json ? Object.keys(json) : undefined,
+        pages: pages.length,
+        pagesWithDaily: withDaily.length,
+        samplePage: sample ? shape({ ...sample, daily: undefined }) : undefined,
+        sampleDailyCount: sample?.daily.length,
+        sampleDailyFirst: sample?.daily[0],
+        sampleDailyLast: sample?.daily[sample.daily.length - 1],
+        err: res.ok ? undefined : text.slice(0, 120),
+      })
     } catch (err) {
-      results.push({ path, auth: authName, query, error: err instanceof Error ? err.message : String(err) })
-      return false
-    }
-  }
-
-  // Which header and path does the key open?
-  for (const path of paths) {
-    for (const authName of Object.keys(auths)) {
-      if (await ask(path, authName, '')) {
-        working = working ?? `${authName} ${path}`
-        // Then see what the range parameter does on that path.
-        for (const query of queries.slice(1)) await ask(path, authName, query)
-        break
-      }
+      results.push({ query, error: err instanceof Error ? err.message : String(err) })
     }
   }
 

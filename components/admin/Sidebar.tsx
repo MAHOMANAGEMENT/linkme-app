@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   LayoutDashboard, Users, TrendingUp, DollarSign, BarChart3, Shield,
   Instagram, Link2, Settings, LogOut, Menu, X, Sun, Moon, Monitor,
-  ChevronsUpDown, Search, Flag,
+  ChevronsUpDown, Search, Flag, Filter,
 } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
 import { avatarSrc } from '@/lib/avatar'
@@ -113,6 +113,7 @@ export default function Sidebar({ isSuperAdmin, displayName, userPermissions }: 
       { href: '/admin', label: 'Overview', exact: true, icon: LayoutDashboard },
       { href: '/admin/creators', label: 'All Creators', icon: Users },
       { href: '/admin/conversions', label: 'Conversions', icon: TrendingUp },
+      { href: '/admin/funnel', label: 'Funnel', icon: Filter },
       { href: '/admin/revenue', label: 'Revenue', icon: DollarSign },
       { href: '/admin/challenge', label: 'November Challenge', icon: Flag },
       ...(isSuperAdmin ? [{ href: '/admin/social-accounts', label: 'Social Accounts', icon: BarChart3 }] : []),

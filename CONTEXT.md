@@ -154,6 +154,32 @@ The Overview flags **live accounts with no Infloww-bound link** — their clicks
 
 ---
 
+## Funnel (`/admin/funnel`)
+Reel views → link page visitors → visitors who clicked → new subs, per Instagram account, rolled up by manager or creator. `lib/funnel.ts` (loader + assembly), `lib/funnel-math.ts` (window sums, rates), `components/admin/FunnelClient.tsx`, `GET /api/admin/funnel?days=`.
+
+| Stage | Source | Written by |
+|---|---|---|
+| Reel views | `social_account_daily_views` (view over `social_post_daily`) | `/api/cron/reel-views` |
+| Visitors, clicked | `link_page_daily` (`slt`, `linkhub`) | `/api/cron/slt-traffic`, `/api/cron/linkhub-traffic` |
+| Subs | `link_daily.infloww_new_subs` | `/api/cron/infloww-links` |
+| All subs (creator rows) | `creator_daily.new_subs` | typed in on Conversions |
+
+**Day alignment.** Link tools report true UTC days. The reel and Infloww jobs run early in the morning and store "total now − total yesterday morning" under today's date, so a row dated the 3rd mostly happened on the 2nd. The funnel reads those two one day later (funnel day X = link pages of X, reel/Infloww rows dated X+1). The newest complete day is therefore **yesterday**; today is never shown.
+
+**Which page belongs to which account** (`resolvePageOwners`), strongest first: a row in `link_page_overrides` (hand-made, via the "Link pages without an account" list → `POST /api/admin/funnel/assign`); the OnlyFans link the page sends to — `onlyfans.com/<of_handle>/c<infloww_code>` names the creator and the tracking link, which names the account; the page being called like the account (`accountByName`, exact → separators as dots → separators dropped, each only when exactly one account fits, and only inside the creator the page sends to). A page whose link names a creator but no known tracking link counts for the creator and is listed for assignment. slt.bio reports no destination, so its pages match by name only.
+
+**Not measured ≠ 0.** Every series is `number | null` per day. An account without a link page has `null` visitors, a restricted account `null` views, an account without an Infloww-bound link `null` subs — shown as "–" and left out of sums, with "n of m accounts" under a group total that is incomplete.
+
+**Views** only cover reels from the last 7 days (the reel job's window). The view counts a reel's first reading in full only when the reel was posted in the two days before it; an older reel just sets its baseline, so the day tracking starts does not book a week of views as one day.
+
+**Manager** is `social_accounts.manager` (free text — a manager need not be a dashboard user). Super-admins edit it inline under "All accounts" (`POST /api/admin/funnel/manager`).
+
+**Permissions.** Reading is scoped to the creators a user may see. Assigning a page needs `input_conversions` on the account's creator; pulling a page that sends to a different creator, changing another team's assignment, and "Not an Instagram account" are super-admin only.
+
+Migration: `supabase/migrations/20261203150000_funnel.sql` (`manager` column, `link_page_overrides`, the view). The page opens without it (no managers, no overrides).
+
+---
+
 ## Bio links
 `social_accounts.bio_link` records whatever Instagram reports as the account's external link, refreshed on every scrape (`bioLink()` in `lib/scraper.ts`), with `bio_link_checked_at` so "we looked and there was nothing" is distinguishable from "never checked". Shown under the OF Link column on Social Accounts.
 

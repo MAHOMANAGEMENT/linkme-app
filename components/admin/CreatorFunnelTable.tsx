@@ -90,7 +90,9 @@ export default function CreatorFunnelTable({ creators, creatorDaily, expectation
   const selectCls = isLight
     ? 'bg-white border border-black/10 text-black/80'
     : 'bg-white/[0.05] border border-white/10 text-white/90'
-  const th = `px-3 py-2.5 text-right text-[10px] uppercase tracking-wider font-semibold ${text3}`
+  const thBase = `px-3 py-2.5 text-[10px] uppercase tracking-wider font-semibold ${text3}`
+  const th = `${thBase} text-right`
+  const thLeft = `${thBase} text-left pl-5`
   const td = 'px-3 py-2 text-right text-[12.5px] tabular-nums'
   const dash = <span className={text3}>—</span>
   const num = (v: number | null) => (v === null ? dash : fmt(v))
@@ -178,7 +180,7 @@ export default function CreatorFunnelTable({ creators, creatorDaily, expectation
           <table className="w-full min-w-[640px]">
             <thead>
               <tr>
-                <th className={`${th} text-left pl-5`}>Account</th>
+                <th className={thLeft}>Account</th>
                 <th className={th}>Views</th>
                 <th className={th}>Link visitors</th>
                 <th className={th}>Link clicks</th>
@@ -227,7 +229,7 @@ export default function CreatorFunnelTable({ creators, creatorDaily, expectation
         <table className="w-full min-w-[720px]">
           <thead>
             <tr>
-              <th className={`${th} text-left pl-5`}>Date</th>
+              <th className={thLeft}>Date</th>
               <th className={th}>Views</th>
               <th className={th}>Link visitors</th>
               <th className={th}>Link clicks</th>

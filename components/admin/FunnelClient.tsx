@@ -251,6 +251,39 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
     }
     out.sort(cmp)
     for (const r of out) r.children?.sort(cmp)
+
+    // Pages that send to a creator but belong to none of its accounts have no
+    // manager either. Creator rows already include them; the other two views
+    // get one closing row, so all three add up to the same totals.
+    if (groupBy !== 'creator' && !q) {
+      const blank: (number | null)[] = data.days.map(() => null)
+      let now = EMPTY_STAGE
+      let before = EMPTY_STAGE
+      let avg: Stage | null = single ? EMPTY_STAGE : null
+      let pages = 0
+      for (const c of data.creators) {
+        if (c.other_pages.length === 0) continue
+        pages += c.other_pages.length
+        const series = { views: blank, visitors: c.other_visitors, clickers: c.other_clickers, subs: blank }
+        now = addStage(now, stageOf(series, win))
+        before = addStage(before, stageOf(series, previousWindow(win)))
+        if (avg) {
+          avg = addStage(avg, {
+            views: null, subs: null,
+            visitors: weekAverage(c.other_visitors, win.end),
+            clickers: weekAverage(c.other_clickers, win.end),
+          })
+        }
+      }
+      if (pages > 0) {
+        out.push({
+          key: 'other-pages',
+          name: 'Link pages without an account',
+          sub: `${pages} page${pages === 1 ? '' : 's'} — assign them in the list below`,
+          now, before, avg,
+        })
+      }
+    }
     return out
   }, [data, n, query, groupBy, win, single, sort, creatorName])
 
@@ -439,9 +472,10 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
     )
   }
 
-  const th = (label: string, key?: SortKey, align: 'left' | 'right' = 'right', title?: string) => (
+  // `id` is the React key: three columns share the label "→".
+  const th = (id: string, label: string, key?: SortKey, align: 'left' | 'right' = 'right', title?: string) => (
     <th
-      key={label}
+      key={id}
       title={title}
       onClick={key ? () => sortBy(key) : undefined}
       className={`px-3 py-2.5 ${align === 'left' ? 'text-left' : 'text-right'} text-[10.5px] font-medium uppercase tracking-wider select-none ${key ? 'cursor-pointer' : ''} ${
@@ -611,16 +645,16 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
           <table className="w-full min-w-[860px]">
             <thead>
               <tr className={isLight ? 'bg-black/[0.02]' : 'bg-white/[0.02]'}>
-                {th(groupBy === 'manager' ? 'Manager' : groupBy === 'creator' ? 'Creator' : 'Account', 'name', 'left')}
-                {groupBy === 'account' && th('Manager', undefined, 'left')}
-                {th('Reel views', 'views', 'right', 'Views gained on reels from the last 7 days')}
-                {th('→', undefined, 'right', 'Visitors per view')}
-                {th('Visitors', 'visitors', 'right', 'Unique visitors on the link page')}
-                {th('→', undefined, 'right', 'Share of visitors who clicked')}
-                {th('Clicked', 'clickers', 'right', 'Unique visitors who clicked through to OnlyFans')}
-                {th('→', undefined, 'right', 'Subs per clicking visitor')}
-                {th('Subs', 'subs', 'right', 'New subs through the account’s Infloww tracking link')}
-                {groupBy === 'creator' && th('All subs', undefined, 'right', 'Every new sub of the creator, as entered on Conversions')}
+                {th('name', groupBy === 'manager' ? 'Manager' : groupBy === 'creator' ? 'Creator' : 'Account', 'name', 'left')}
+                {groupBy === 'account' && th('manager', 'Manager', undefined, 'left')}
+                {th('views', 'Reel views', 'views', 'right', 'Views gained on reels from the last 7 days')}
+                {th('r1', '→', undefined, 'right', 'Visitors per view')}
+                {th('visitors', 'Visitors', 'visitors', 'right', 'Unique visitors on the link page')}
+                {th('r2', '→', undefined, 'right', 'Share of visitors who clicked')}
+                {th('clickers', 'Clicked', 'clickers', 'right', 'Unique visitors who clicked through to OnlyFans')}
+                {th('r3', '→', undefined, 'right', 'Subs per clicking visitor')}
+                {th('subs', 'Subs', 'subs', 'right', 'New subs through the account’s Infloww tracking link')}
+                {groupBy === 'creator' && th('allsubs', 'All subs', undefined, 'right', 'Every new sub of the creator, as entered on Conversions')}
               </tr>
             </thead>
             <tbody>{rows.map(r => renderRow(r, 0))}</tbody>
@@ -645,10 +679,10 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
             <table className="w-full min-w-[640px]">
               <thead>
                 <tr className={isLight ? 'bg-black/[0.02]' : 'bg-white/[0.02]'}>
-                  {th('Page', undefined, 'left')}
-                  {th(`Visitors · ${n} days`)}
-                  {th('Clicked')}
-                  {th('Belongs to')}
+                  {th('u-page', 'Page', undefined, 'left')}
+                  {th('u-visitors', `Visitors · ${n} days`)}
+                  {th('u-clicked', 'Clicked')}
+                  {th('u-owner', 'Belongs to')}
                 </tr>
               </thead>
               <tbody>{data.unassigned.map(p => <UnassignedRow key={`${p.source}:${p.page_key}`} p={p} />)}</tbody>

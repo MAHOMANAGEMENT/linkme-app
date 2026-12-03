@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildSltRows, utcDay } from '@/lib/slt'
+import { buildSltRows, sltWindows, utcDay } from '@/lib/slt'
 
 const NOW = '2026-12-03T05:40:00.000Z'
 
@@ -77,5 +77,28 @@ describe('utcDay', () => {
     expect(utcDay(now, 0)).toBe('2026-12-03')
     expect(utcDay(now, 3)).toBe('2026-11-30')
     expect(utcDay(now, 60)).toBe('2026-10-04')
+  })
+})
+
+describe('sltWindows', () => {
+  it('covers every day from `days` ago to today exactly once, oldest first', () => {
+    const windows = sltWindows(60)
+    const days: number[] = []
+    for (const w of windows) for (let d = w.from; d >= w.to; d--) days.push(d)
+    expect(days).toEqual(Array.from({ length: 61 }, (_, i) => 60 - i))
+    expect(windows[0]).toEqual({ from: 60, to: 54 })
+    expect(windows[windows.length - 1].to).toBe(0)
+  })
+
+  it('keeps each window to a week', () => {
+    for (const w of sltWindows(60)) expect(w.from - w.to).toBeLessThanOrEqual(6)
+  })
+
+  it('needs two requests for the daily seven-day re-read (today is the eighth day)', () => {
+    expect(sltWindows(7)).toEqual([{ from: 7, to: 1 }, { from: 0, to: 0 }])
+  })
+
+  it('clamps to the 60 days SLT keeps', () => {
+    expect(sltWindows(500)[0].from).toBe(60)
   })
 })

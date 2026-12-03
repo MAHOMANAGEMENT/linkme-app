@@ -89,14 +89,35 @@ export function utcDay(now: Date, daysAgo: number): string {
   return d.toISOString().split('T')[0]
 }
 
-/** Fetch the summary for the last `days` days (clamped to SLT's retention). */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function fetchSltSummary(days: number, now = new Date()): Promise<any> {
-  if (!SLT_API_KEY) throw new Error('SLT_API_KEY is not set')
-  const span = Math.min(Math.max(1, Math.round(days)), SLT_MAX_DAYS)
-  const url = `${SLT_BASE}/summary?from=${utcDay(now, span)}&to=${utcDay(now, 0)}&limit=1`
+/**
+ * SLT returns at most this many `visitors` rows per request, oldest first.
+ * (Its documentation says the list is uncapped; a 60-day request for 46 pages
+ * came back with exactly 1,000 rows ending a month short.)
+ */
+export const SLT_ROW_CAP = 1000
 
-  const res = await fetch(url, {
+/** Days per request. 7 days x ~140 pages stays under the cap. */
+const WINDOW_DAYS = 7
+
+/**
+ * Split "the last `days` days" into consecutive windows, oldest first.
+ * Each window is `{ from, to }` as days-ago offsets, both inclusive.
+ */
+export function sltWindows(days: number, size = WINDOW_DAYS): { from: number; to: number }[] {
+  const span = Math.min(Math.max(1, Math.round(days)), SLT_MAX_DAYS)
+  const windows: { from: number; to: number }[] = []
+  for (let from = span; from >= 0; from -= size) {
+    windows.push({ from, to: Math.max(from - size + 1, 0) })
+  }
+  return windows
+}
+
+/** One /v1/summary request for an inclusive range of UTC days. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function fetchSltRange(from: string, to: string): Promise<any> {
+  if (!SLT_API_KEY) throw new Error('SLT_API_KEY is not set')
+  // limit=1 trims the per-country `summary` rows, which are not used here.
+  const res = await fetch(`${SLT_BASE}/summary?from=${from}&to=${to}&limit=1`, {
     headers: { Authorization: `Bearer ${SLT_API_KEY}` },
     cache: 'no-store',
   })
@@ -105,6 +126,25 @@ export async function fetchSltSummary(days: number, now = new Date()): Promise<a
     throw new Error(`SLT returned ${res.status}: ${body.slice(0, 200)}`)
   }
   return res.json()
+}
+
+/**
+ * All `visitors` entries for a window, splitting it in half whenever a
+ * response hits the row cap, so no day is silently cut off.
+ */
+async function fetchSltVisitors(
+  window: { from: number; to: number },
+  now: Date,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<any[]> {
+  const payload = await fetchSltRange(utcDay(now, window.from), utcDay(now, window.to))
+  const visitors = Array.isArray(payload?.visitors) ? payload.visitors : []
+  if (visitors.length < SLT_ROW_CAP || window.from === window.to) return visitors
+
+  const mid = Math.floor((window.from + window.to) / 2)
+  const older = await fetchSltVisitors({ from: window.from, to: mid + 1 }, now)
+  const newer = await fetchSltVisitors({ from: mid, to: window.to }, now)
+  return [...older, ...newer]
 }
 
 /**
@@ -126,10 +166,27 @@ export async function syncSltTraffic(
       .eq('source', SLT_SOURCE)
     if (error) throw new Error(error.message)
     days = (count ?? 0) === 0 ? SLT_MAX_DAYS : 7
+    // A first run that was cut short leaves the newest days missing, so also
+    // backfill when the newest stored day is more than a week old.
+    if (days === 7) {
+      const { data: newest } = await supabase
+        .from('link_page_daily')
+        .select('day')
+        .eq('source', SLT_SOURCE)
+        .order('day', { ascending: false })
+        .limit(1)
+      const last = newest?.[0]?.day as string | undefined
+      if (!last || last < utcDay(new Date(), 8)) days = SLT_MAX_DAYS
+    }
   }
 
-  const payload = await fetchSltSummary(days)
-  const rows = buildSltRows(payload, new Date().toISOString())
+  const now = new Date()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const visitors: any[] = []
+  for (const window of sltWindows(days)) {
+    visitors.push(...(await fetchSltVisitors(window, now)))
+  }
+  const rows = buildSltRows({ visitors }, now.toISOString())
 
   // Upsert in chunks: 60 days x ~50 pages is a few thousand rows.
   for (let i = 0; i < rows.length; i += 500) {

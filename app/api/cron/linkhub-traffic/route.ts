@@ -16,12 +16,15 @@ export async function GET(req: NextRequest) {
   const startedAt = Date.now()
   try {
     const result = await syncLinkhubTraffic()
+    // The response body is not kept anywhere; the log line is how a run is checked.
+    console.log('[linkhub-traffic]', JSON.stringify(result))
     return NextResponse.json({
       message: `link-hub traffic: ${result.rows} page-days for ${result.pages} pages`,
       ...result,
       elapsedMs: Date.now() - startedAt,
     })
   } catch (err) {
+    console.error('[linkhub-traffic] failed:', err instanceof Error ? err.message : String(err))
     return NextResponse.json(
       { error: err instanceof Error ? err.message : String(err), elapsedMs: Date.now() - startedAt },
       { status: 500 },

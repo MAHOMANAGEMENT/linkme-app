@@ -331,6 +331,35 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
     setSort(prev => (prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'name' ? 'asc' : 'desc' }))
   }
 
+  // ── A page that is not in the list: look it up by its address ──────────
+  interface FoundPage {
+    source: string; page_key: string; url: string | null; destination_url: string | null
+    visitors: number; assigned_to: string | null; ignored: boolean
+  }
+  const [findUrl, setFindUrl] = useState('')
+  const [finding, setFinding] = useState(false)
+  const [foundPages, setFoundPages] = useState<FoundPage[] | null>(null)
+  const [findError, setFindError] = useState<string | null>(null)
+
+  async function findPage() {
+    if (!findUrl.trim()) return
+    setFinding(true); setFindError(null); setFoundPages(null)
+    try {
+      const res = await fetch('/api/admin/funnel/find-page', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: findUrl }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json?.error || 'Could not look the page up')
+      setFoundPages(json.pages || [])
+    } catch (e) {
+      setFindError(e instanceof Error ? e.message : 'Could not look the page up')
+    } finally {
+      setFinding(false)
+    }
+  }
+
   async function post(url: string, body: Record<string, unknown>, okText: string, busyKey: string) {
     setBusy(busyKey)
     try {
@@ -343,8 +372,10 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
       if (!res.ok) throw new Error(json?.error || 'Could not save')
       setNotice({ kind: 'ok', text: okText })
       await load(true)
+      return true
     } catch (e) {
       setNotice({ kind: 'error', text: e instanceof Error ? e.message : 'Could not save' })
+      return false
     } finally {
       setBusy(null)
     }
@@ -725,15 +756,82 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
         ▲▼ compares with the {single ? 'day' : 'period'} before{single ? '; ø is the average of the 7 days before' : ''}. “–” means not measured, not zero.
       </p>}
 
-      {data && data.unassigned.length > 0 && (
+      {data && (
         <div className="space-y-2">
           <div>
             <h2 className={`text-[13px] font-semibold uppercase tracking-wider ${text2}`}>Link pages without an account</h2>
             <p className={`text-[12px] mt-1 ${text3}`}>
-              These pages had visitors in the loaded days but are matched to no Instagram account. Pages that send to a known creator already count for that creator.
+              {data.unassigned.length > 0
+                ? 'These pages had visitors in the loaded days but are matched to no Instagram account. Pages that send to a known creator already count for that creator.'
+                : 'No page with visitors in the loaded days is waiting for an account.'}
+              {' '}Listed are only pages with visitors whose OnlyFans link points at one of your creators — a new or quiet page, or one that sends somewhere else first, is not. Find it by its address below.
             </p>
           </div>
-          <div className={`rounded-xl border ${border} overflow-x-auto`}>
+
+          {(isSuperAdmin || editableCreatorIds === 'all' || editableCreatorIds.length > 0) && (
+            <div className={`rounded-xl border ${border} p-3 space-y-2`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`text-[12.5px] font-medium ${text1}`}>Page not listed?</span>
+                <input
+                  value={findUrl}
+                  onChange={e => setFindUrl(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') findPage() }}
+                  placeholder="Paste the funnel link, e.g. https://example.com/mypage"
+                  className={`flex-1 min-w-[260px] rounded-lg px-2.5 py-1.5 text-[12px] focus:outline-none ${
+                    isLight ? 'bg-white border border-black/10 text-black/80 placeholder:text-black/30' : 'bg-white/[0.05] border border-white/10 text-white/90 placeholder:text-white/25'
+                  }`}
+                />
+                <button
+                  onClick={findPage}
+                  disabled={finding || !findUrl.trim()}
+                  className={`rounded-lg px-3 py-1.5 text-[12px] font-medium disabled:opacity-40 ${isLight ? 'bg-black text-white' : 'bg-white text-black'}`}
+                >
+                  {finding ? 'Looking…' : 'Find'}
+                </button>
+              </div>
+              {findError && <p className="text-[12px] text-red-400">{findError}</p>}
+              {foundPages && foundPages.length === 0 && (
+                <p className={`text-[12px] ${text2}`}>
+                  This address is not in the data from link-hub or slt.bio. Check the spelling — if it is right, the page lives in
+                  another tool or is not part of the agency&apos;s link-hub workspace, and its visitors cannot be read.
+                </p>
+              )}
+              {foundPages && foundPages.map(fp => {
+                const key = `find:${fp.source}:${fp.page_key}`
+                const pool = (data.accounts || []).filter(a => canEdit(a.creator_id))
+                return (
+                  <div key={key} className="flex flex-wrap items-center gap-2">
+                    <span className={`text-[12.5px] ${text1}`}>{fp.page_key}</span>
+                    <span className={`text-[11px] ${text3}`}>
+                      {fp.source === 'slt' ? 'slt.bio' : 'link-hub'} · {fmt(fp.visitors)} visitors in 30 days
+                      {fp.destination_url && <> · sends to {fp.destination_url.replace(/^https?:\/\//, '')}</>}
+                      {fp.assigned_to && <> · now on @{fp.assigned_to}</>}
+                      {fp.ignored && <> · marked as not an Instagram page</>}
+                    </span>
+                    <select
+                      className={selectCls}
+                      value=""
+                      disabled={busy === key}
+                      onChange={e => {
+                        const v = e.target.value
+                        if (!v) return
+                        const acc = pool.find(a => a.id === v)
+                        post('/api/admin/funnel/assign', { source: fp.source, page_key: fp.page_key, social_account_id: v }, `${fp.page_key} → @${acc?.username || 'account'}`, key)
+                          .then(ok => { if (ok) { setFoundPages(null); setFindUrl('') } })
+                      }}
+                    >
+                      <option value="">Assign to account…</option>
+                      {pool.map(a => (
+                        <option key={a.id} value={a.id}>@{a.username} · {creatorName.get(a.creator_id) || ''}</option>
+                      ))}
+                    </select>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
+          {data.unassigned.length > 0 && <div className={`rounded-xl border ${border} overflow-x-auto`}>
             <table className="w-full min-w-[640px]">
               <thead>
                 <tr className={isLight ? 'bg-black/[0.02]' : 'bg-white/[0.02]'}>
@@ -745,7 +843,7 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
               </thead>
               <tbody>{data.unassigned.map(p => <UnassignedRow key={`${p.source}:${p.page_key}`} p={p} />)}</tbody>
             </table>
-          </div>
+          </div>}
         </div>
       )}
 

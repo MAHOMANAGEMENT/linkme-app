@@ -427,3 +427,30 @@ describe('links without an account', () => {
     expect(build([]).accounts.find(x => x.id === 'a-miss')!.link_mismatch).toBeNull()
   })
 })
+
+import { normalizePageUrl, pageLookupKeys } from '@/lib/funnel-find'
+
+describe('finding a link page by its address', () => {
+  it('reduces a pasted link to domain/path', () => {
+    expect(normalizePageUrl(' https://www.CelineWest.com/HorseDiary/?utm=1#top ')).toBe('celinewest.com/horsediary')
+    expect(normalizePageUrl('celinewest.com')).toBe('celinewest.com')
+    expect(normalizePageUrl('mypage')).toBe('mypage')
+  })
+
+  it('rejects what is not an address', () => {
+    expect(normalizePageUrl('')).toBe('')
+    expect(normalizePageUrl('two words')).toBe('')
+    expect(normalizePageUrl("x';drop table")).toBe('')
+  })
+
+  it('looks a link-hub page up under domain/path', () => {
+    expect(pageLookupKeys('celinewest.com/horsediary')).toEqual({ linkhub: ['celinewest.com/horsediary'], slt: null })
+    expect(pageLookupKeys('celinewest.com')).toEqual({ linkhub: ['celinewest.com'], slt: null })
+  })
+
+  it('looks an slt.bio page up under its slug', () => {
+    expect(pageLookupKeys('slt.bio/jessyranch')).toEqual({ linkhub: [], slt: 'jessyranch' })
+    expect(pageLookupKeys('jessyranch')).toEqual({ linkhub: [], slt: 'jessyranch' })
+    expect(pageLookupKeys('slt.bio')).toEqual({ linkhub: [], slt: null })
+  })
+})

@@ -50,6 +50,13 @@ export const REEL_FALLBACK_ACTOR = process.env.APIFY_REEL_FALLBACK_ACTOR ?? 'int
 /** Days of posts the second pass asks for — the same week as REEL_WINDOW. */
 const FALLBACK_WINDOW_DAYS = 7
 
+/**
+ * Posts asked for per account in the second pass. Higher than REELS_PER_ACCOUNT
+ * because this actor returns photos and carousels too: an account that posts
+ * two carousels a day pushed its only reel of the week past the twelfth post.
+ */
+export const FALLBACK_POSTS_PER_ACCOUNT = Number(process.env.REEL_FALLBACK_POSTS) || 30
+
 /** An Apify run of the second actor is cut off after this long (it can hang). */
 const FALLBACK_TIMEOUT_SECS = 90
 
@@ -292,7 +299,7 @@ export async function scrapeReelsFallbackBatch(usernames: string[], nowIso: stri
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${APIFY_TOKEN}` },
       body: JSON.stringify({
         usernames,
-        maxPostsPerAccount: REELS_PER_ACCOUNT,
+        maxPostsPerAccount: FALLBACK_POSTS_PER_ACCOUNT,
         sinceDate: fallbackSinceDate(nowIso),
         includeViews: true,
         // No media filter on purpose: with `video` the actor kept paging
@@ -446,6 +453,13 @@ export async function scrapeAndSaveReels(
         return
       }
       const { posts, daily } = buildReelRows(items, batch, nowIso)
+      // Say why an account stays empty: read, but nothing in it carries views.
+      for (const a of batch) {
+        if (posts.some(p => p.social_account_id === a.id)) continue
+        const seen = items.filter(i => handleOf(i) === a.username.toLowerCase()).length
+        const r = results.find(x => x.account_id === a.id)
+        if (r && seen > 0) r.note = `${seen} posts in the last ${FALLBACK_WINDOW_DAYS} days, none of them a reel`
+      }
       if (posts.length === 0) return
       const { error } = await supabase
         .from('social_posts')

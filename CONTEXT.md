@@ -170,6 +170,8 @@ Reel views → link page visitors → visitors who clicked → new subs, per Ins
 
 **Not measured ≠ 0.** Every series is `number | null` per day. An account without a link page has `null` visitors, a restricted account `null` views, an account without an Infloww-bound link `null` subs — shown as "–" and left out of sums, with "n of m accounts" under a group total that is incomplete.
 
+**Two view sources.** Instagram serves age-restricted and "sensitive" accounts' reels only to logged-in adults; the official Apify reel scraper browses logged out and gets an empty list for about a third of the roster. Accounts that come back empty are asked for again through `intropix~instagram-posts-reels-scraper` (`APIFY_REEL_FALLBACK_ACTOR`, `off` disables), which uses its own logged-in sessions — no login of ours. It is billed per post and per account. Accounts that post carousels still have no views: carousels carry none.
+
 **Views** only cover reels from the last 7 days (the reel job's window). The view counts a reel's first reading in full only when the reel was posted in the two days before it; an older reel just sets its baseline, so the day tracking starts does not book a week of views as one day.
 
 **Daily view** (`FunnelDaily.tsx`, `lib/funnel-daily.ts`): the same data as a day-by-day table — creators, managers or accounts down, days across, newest first, for subs, visitors, clicks or views. Subs by creator is where two sources meet: the creator row is `creator_daily.new_subs` (all subs), the account rows are the Infloww-tracked subs, and a closing "Not tracked to an account" row is the difference.

@@ -47,6 +47,15 @@ export async function GET(req: NextRequest) {
   )
 
   const errors = results.filter(r => r.status === 'error')
+  // The response body is not kept anywhere; the log line is how a run is checked.
+  console.log('[reel-views]', JSON.stringify({
+    accounts: reachable.length,
+    withReels: results.filter(r => r.reels > 0).length,
+    viaSecondSource: results.filter(r => r.source === 'fallback').length,
+    errors: errors.length,
+    skipped: skipped.length,
+    elapsedMs: Date.now() - startedAt,
+  }))
   // Accounts Apify could not read at all (typically age-restricted): the run
   // succeeded, but their views have to come from somewhere else.
   const unreadable = results.filter(r => r.note).map(r => r.username)
@@ -60,6 +69,7 @@ export async function GET(req: NextRequest) {
     dailySaved,
     dailyError,
     elapsedMs: Date.now() - startedAt,
-    results: results.map(r => ({ username: r.username, status: r.status, reels: r.reels, views: r.views, error: r.error, note: r.note })),
+    viaSecondSource: results.filter(r => r.source === 'fallback').length,
+    results: results.map(r => ({ username: r.username, status: r.status, reels: r.reels, views: r.views, source: r.source, error: r.error, note: r.note })),
   })
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildReelRows, reelInputErrors, reelViews } from '@/lib/reels'
+import { buildReelRows, reelInputErrors, reelViews , fromFallbackItem, fallbackSinceDate } from '@/lib/reels'
 import { profilePostRows } from '@/lib/scraper'
 
 const NOW = '2026-12-02T20:00:00.000Z'
@@ -186,5 +186,33 @@ describe('reelInputErrors', () => {
 
   it('does not turn an error row into a post', () => {
     expect(buildReelRows([noItems], accounts, NOW).posts).toEqual([])
+  })
+})
+
+describe('second source (logged-in sessions)', () => {
+  const accounts = [{ id: 'a1', username: 'sophiaawesst' }, { id: 'a2', username: 'rideswithceline' }]
+
+  it('reshapes its items so the same row builder takes them', () => {
+    const items = [
+      { username: 'sophiaawesst', shortcode: 'ABC', post_type: 'reel', taken_at: '2026-12-03 17:03:28 UTC', like_count: 1302, comment_count: 15, view_count: 63095, caption: 'hi', media: [{ cover_url: 'https://x/c.jpg' }] },
+      // A carousel has no view count — "not available", so it is not written.
+      { username: 'rideswithceline', shortcode: 'CAR', post_type: 'carousel', taken_at: '2026-12-03 10:00:00 UTC', like_count: 101, comment_count: 2, view_count: null },
+    ].map(fromFallbackItem)
+    const { posts, daily } = buildReelRows(items, accounts, '2026-12-04T05:10:00.000Z')
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toMatchObject({
+      social_account_id: 'a1', post_short_code: 'ABC', post_type: 'Video', video_view_count: 63095,
+      likes_count: 1302, comments_count: 15, post_timestamp: '2026-12-03T17:03:28.000Z', display_url: 'https://x/c.jpg',
+    })
+    expect(daily).toEqual([{ social_account_id: 'a1', post_short_code: 'ABC', snap_date: '2026-12-04', views: 63095, likes: 1302, comments: 15 }])
+  })
+
+  it('keeps ISO and numeric timestamps as they are', () => {
+    expect(fromFallbackItem({ taken_at: '2026-12-03T17:03:28Z' }).timestamp).toBe('2026-12-03T17:03:28Z')
+    expect(fromFallbackItem({ taken_at: 1796317408 }).timestamp).toBe(1796317408)
+  })
+
+  it('asks for the same week as the first source', () => {
+    expect(fallbackSinceDate('2026-12-04T05:10:00.000Z')).toBe('2026-11-27')
   })
 })

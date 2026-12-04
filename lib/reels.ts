@@ -11,6 +11,14 @@
  * account and a "newer than" window. Reels older than the window keep the last
  * count we stored for them.
  *
+ * Second source. Instagram hands age-restricted and "sensitive" accounts' reels
+ * only to logged-in adults, so the official scraper — which browses logged out
+ * — gets an empty list for them (about a third of our roster). Accounts that
+ * came back empty are asked for again through a community actor that browses
+ * with its own logged-in sessions (REEL_FALLBACK_ACTOR). It returns posts of
+ * every kind; only those with a view count are kept, so an account that posts
+ * carousels still has no views — carousels have none.
+ *
  * Two things are written per reel:
  *   social_posts       — the current totals (what the Social Media page reads)
  *   social_post_daily  — one row per reel per day, so views gained per day can
@@ -32,6 +40,22 @@ export const REELS_PER_ACCOUNT = Number(process.env.REELS_PER_ACCOUNT) || 12
 /** Only reels published within this window are fetched. Apify accepts relative
  *  values such as "7 days" as well as ISO dates. */
 export const REEL_WINDOW = process.env.REEL_WINDOW || '7 days'
+
+/**
+ * The actor asked for accounts the first one could not read. `off` disables
+ * the second pass. Billed per post returned and per account scanned.
+ */
+export const REEL_FALLBACK_ACTOR = process.env.APIFY_REEL_FALLBACK_ACTOR ?? 'intropix~instagram-posts-reels-scraper'
+
+/** Days of posts the second pass asks for — the same week as REEL_WINDOW. */
+const FALLBACK_WINDOW_DAYS = 7
+
+/** An Apify run of the second actor is cut off after this long (it can hang). */
+const FALLBACK_TIMEOUT_SECS = 90
+
+/** Usernames per run of the second actor — small, because a run that is cut
+ *  off loses its whole batch for the day. */
+const FALLBACK_BATCH_SIZE = 5
 
 /** Usernames per Apify run. The reel scraper is slower than the profile one. */
 const BATCH_SIZE = 8
@@ -78,6 +102,8 @@ export interface ReelAccountResult {
   /** Sum of the current view counts of those reels. */
   views: number
   error?: string
+  /** Set when the views came from the second actor (logged-in sessions). */
+  source?: 'fallback'
   /**
    * Why an otherwise successful account came back without reels, in Apify's
    * own words — e.g. `no_items` when Instagram hides an age-restricted
@@ -214,6 +240,75 @@ export function reelInputErrors(
   return errors
 }
 
+/**
+ * One item of the second actor, reshaped into the first actor's field names so
+ * buildReelRows can take both. Pure.
+ *
+ * Its fields: `username`, `shortcode`, `post_type` (reel | image | carousel),
+ * `taken_at`, `like_count`, `comment_count`, `view_count` (null for anything
+ * that is not a video — "not available", not zero).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function fromFallbackItem(item: any): Record<string, unknown> {
+  let taken: unknown = item?.taken_at
+  // "2026-12-03 17:03:28 UTC" → ISO; numbers and ISO strings pass through.
+  if (typeof taken === 'string') {
+    const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?\s*(?:UTC|Z)?$/.exec(taken.trim())
+    if (m) taken = `${m[1]}T${m[2]}Z`
+  }
+  const cover = Array.isArray(item?.media) ? item.media[0]?.cover_url || item.media[0]?.media_url : null
+  return {
+    shortCode: typeof item?.shortcode === 'string' ? item.shortcode : '',
+    ownerUsername: typeof item?.username === 'string' ? item.username : '',
+    videoPlayCount: typeof item?.view_count === 'number' ? item.view_count : null,
+    likesCount: item?.like_count,
+    commentsCount: item?.comment_count,
+    timestamp: taken,
+    type: item?.post_type === 'reel' ? 'Video' : item?.post_type,
+    caption: item?.caption,
+    displayUrl: typeof cover === 'string' ? cover : null,
+  }
+}
+
+/** `2026-12-04T05:10:00Z` minus n days, as the YYYY-MM-DD the second actor takes. */
+export function fallbackSinceDate(nowIso: string, days = FALLBACK_WINDOW_DAYS): string {
+  return new Date(Date.parse(nowIso) - days * 86_400_000).toISOString().slice(0, 10)
+}
+
+/**
+ * One run of the second actor. Returns its items in the first actor's shape.
+ * The run is cut off after FALLBACK_TIMEOUT_SECS; Apify then answers with an
+ * error and the batch stays without views until the next run.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function scrapeReelsFallbackBatch(usernames: string[], nowIso: string): Promise<any[]> {
+  if (!APIFY_TOKEN) throw new Error('APIFY_API_TOKEN is not set')
+  if (usernames.length === 0) return []
+
+  const res = await fetch(
+    `https://api.apify.com/v2/acts/${REEL_FALLBACK_ACTOR}/run-sync-get-dataset-items?timeout=${FALLBACK_TIMEOUT_SECS}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${APIFY_TOKEN}` },
+      body: JSON.stringify({
+        usernames,
+        maxPostsPerAccount: REELS_PER_ACCOUNT,
+        sinceDate: fallbackSinceDate(nowIso),
+        includeViews: true,
+        // No media filter on purpose: with `video` the actor kept paging
+        // through an account that only posts carousels and never returned.
+      }),
+      cache: 'no-store',
+    },
+  )
+  if (!res.ok) {
+    const body = await res.text().catch(() => '')
+    throw new Error(`Apify returned ${res.status}: ${body.slice(0, 200)}`)
+  }
+  const items = await res.json()
+  return Array.isArray(items) ? items.map(fromFallbackItem) : []
+}
+
 /** One Apify run for a handful of usernames. Returns the raw dataset items. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function scrapeReelsBatch(usernames: string[]): Promise<any[]> {
@@ -325,6 +420,62 @@ export async function scrapeAndSaveReels(
       break
     }
     await Promise.all(batches.slice(i, i + CONCURRENCY).map(runBatch))
+  }
+
+  // Second pass: accounts the first actor read nothing for. A failure here
+  // never turns an account into an error — it simply stays without views.
+  if (REEL_FALLBACK_ACTOR && REEL_FALLBACK_ACTOR !== 'off') {
+    const byId = new Map(accounts.map(a => [a.id, a]))
+    const empty = results
+      .filter(r => r.status === 'ok' && r.reels === 0)
+      .map(r => byId.get(r.account_id))
+      .filter((a): a is ReelAccount => !!a)
+
+    const runFallback = async (batch: ReelAccount[]) => {
+      const nowIso = new Date().toISOString()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let items: any[]
+      try {
+        items = await scrapeReelsFallbackBatch(batch.map(a => a.username), nowIso)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        for (const a of batch) {
+          const r = results.find(x => x.account_id === a.id)
+          if (r && !r.note) r.note = `second source failed: ${message}`.slice(0, 200)
+        }
+        return
+      }
+      const { posts, daily } = buildReelRows(items, batch, nowIso)
+      if (posts.length === 0) return
+      const { error } = await supabase
+        .from('social_posts')
+        .upsert(posts, { onConflict: 'social_account_id,post_short_code' })
+      if (error) return
+      const { error: dailyErr } = await supabase
+        .from('social_post_daily')
+        .upsert(daily, { onConflict: 'social_account_id,post_short_code,snap_date' })
+      if (dailyErr) {
+        dailySaved = false
+        dailyError = dailyErr.message
+      }
+      for (const a of batch) {
+        const own = posts.filter(p => p.social_account_id === a.id)
+        const r = results.find(x => x.account_id === a.id)
+        if (!r || own.length === 0) continue
+        r.reels = own.length
+        r.views = own.reduce((sum, p) => sum + p.video_view_count, 0)
+        r.source = 'fallback'
+        delete r.note
+      }
+    }
+
+    const fallbackBatches: ReelAccount[][] = []
+    for (let i = 0; i < empty.length; i += FALLBACK_BATCH_SIZE) fallbackBatches.push(empty.slice(i, i + FALLBACK_BATCH_SIZE))
+    for (let i = 0; i < fallbackBatches.length; i += CONCURRENCY) {
+      // Each run may take FALLBACK_TIMEOUT_SECS; do not start one that cannot finish.
+      if (opts.deadlineMs && Date.now() > opts.deadlineMs) break
+      await Promise.all(fallbackBatches.slice(i, i + CONCURRENCY).map(runFallback))
+    }
   }
 
   return { results, skipped, dailySaved, dailyError }

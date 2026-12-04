@@ -1,10 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Link2, Plus, Trash2, Instagram, ExternalLink, Zap, RefreshCw } from 'lucide-react'
 import { useTheme } from './ThemeProvider'
 import { Button, Card } from './ui'
+import AddAccountFlow from './AddAccountFlow'
 
 interface Creator {
   id: string
@@ -70,6 +71,19 @@ export default function TrackingLinksClient({ creator, links: initialLinks, soci
   const [syncing, setSyncing] = useState(false)
   const [syncNote, setSyncNote] = useState<string | null>(null)
 
+  // Which account each Infloww link is about to be connected to, when the
+  // manager picks one by hand instead of taking the name match.
+  const [picked, setPicked] = useState<Record<string, string>>({})
+
+  // Adding an account that is missing from the list.
+  const [showAddAccount, setShowAddAccount] = useState(false)
+  const [addPlatform, setAddPlatform] = useState<'instagram' | 'tiktok'>('instagram')
+  const [accountNote, setAccountNote] = useState<string | null>(null)
+
+  // router.refresh() hands down fresh rows (after an account was added with
+  // its link); the list must follow them.
+  useEffect(() => { setLinks(initialLinks) }, [initialLinks])
+
   const connectedCount = links.filter(l => l.infloww_link_id).length
 
 
@@ -128,12 +142,12 @@ export default function TrackingLinksClient({ creator, links: initialLinks, soci
   // Attach an Infloww link to the account it looks like it belongs to. If that
   // account already has a tracking link, connect that one rather than leaving a
   // second, half-empty row beside it.
-  async function connect(link: InflowwLink) {
-    if (!link.suggested_account_id) return
+  async function connect(link: InflowwLink, accountId: string | null = link.suggested_account_id) {
+    if (!accountId) return
     setConnectingId(link.id)
     setInflowwError(null)
     try {
-      const existing = links.find(l => l.social_account_id === link.suggested_account_id)
+      const existing = links.find(l => l.social_account_id === accountId)
       const payload = {
         infloww_link_id: link.id,
         infloww_link_name: link.name,
@@ -153,14 +167,17 @@ export default function TrackingLinksClient({ creator, links: initialLinks, soci
         const res = await fetch(`/api/admin/creators/${creator.id}/tracking-links`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...payload, label: link.name, social_account_id: link.suggested_account_id }),
+          body: JSON.stringify({ ...payload, label: link.name, social_account_id: accountId }),
         })
         saved = await res.json()
         if (!res.ok) throw new Error((saved as any).error || 'Could not connect')
         setLinks(prev => [...prev, saved])
       }
+      // The account's row now points at this link; a link it pointed at before is free again.
       setInflowwLinks(prev => prev.map(l =>
-        l.id === link.id ? { ...l, taken_by: { id: saved.id, label: saved.label } } : l
+        l.id === link.id
+          ? { ...l, taken_by: { id: saved.id, label: saved.label } }
+          : l.taken_by?.id === saved.id ? { ...l, taken_by: null } : l
       ))
       router.refresh()
     } catch (e: any) {
@@ -222,6 +239,14 @@ export default function TrackingLinksClient({ creator, links: initialLinks, soci
   }
 
   const accountById = Object.fromEntries(socialAccounts.map(a => [a.id, a]))
+  // tracking-link row id → handle, and account id → its row, for the Infloww list.
+  const accountOfRow: Record<string, string> = Object.fromEntries(
+    links.filter(l => l.social_account_id && accountById[l.social_account_id])
+      .map(l => [l.id, accountById[l.social_account_id as string].username]),
+  )
+  const rowOfAccount: Record<string, TrackingLink> = Object.fromEntries(
+    links.filter(l => l.social_account_id).map(l => [l.social_account_id as string, l]),
+  )
 
   return (
     <div className="max-w-5xl">
@@ -268,6 +293,35 @@ export default function TrackingLinksClient({ creator, links: initialLinks, soci
         {error && <p className="text-[12px] text-red-400 mt-2">{error}</p>}
       </Card>
 
+      {/* ── An account that is missing ── */}
+      <Card className="p-5 mb-6">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <p className={`text-[13px] font-medium ${text1}`}>Instagram account missing?</p>
+            <p className={`text-[12px] mt-0.5 ${text2}`}>
+              Add it here, with the OnlyFans tracking link it uses. {socialAccounts.filter(a => a.is_active).length} account
+              {socialAccounts.filter(a => a.is_active).length === 1 ? '' : 's'} of {creator.display_name} so far.
+            </p>
+          </div>
+          <Button variant={showAddAccount ? 'ghost' : 'primary'} onClick={() => setShowAddAccount(v => !v)}>
+            <Plus className="h-3.5 w-3.5" /> {showAddAccount ? 'Close' : 'Add account'}
+          </Button>
+        </div>
+        {accountNote && <p className={`text-[12px] mt-3 ${text2}`}>{accountNote}</p>}
+        {showAddAccount && (
+          <div className="mt-4">
+            <AddAccountFlow
+              creatorId={creator.id}
+              platform={addPlatform}
+              onPlatformChange={setAddPlatform}
+              onAdded={msg => { setAccountNote(msg); setInflowwLinks([]); setShowInfloww(false); router.refresh() }}
+              onError={msg => setAccountNote(msg)}
+              isLight={isLight}
+            />
+          </div>
+        )}
+      </Card>
+
       {/* ── Connect to Infloww ── */}
       <Card className="p-5 mb-6">
         <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -276,7 +330,8 @@ export default function TrackingLinksClient({ creator, links: initialLinks, soci
             <p className={`text-[12px] mt-0.5 ${text2}`}>
               A link only reports clicks and subs once it is matched to its Infloww counterpart.
               {connectedCount > 0 && <> {connectedCount} of {links.length} connected.</>}
-              {' '}Sync also binds any new exact matches on its own.
+              {' '}Open the list, choose the account next to each link and press Connect — a link named after
+              an account has it preselected. Sync also binds any new exact matches on its own.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -317,18 +372,31 @@ export default function TrackingLinksClient({ creator, links: initialLinks, soci
                 </div>
                 {l.taken_by ? (
                   <span className="text-[11px] px-2 py-1 rounded-lg bg-emerald-500/10 text-emerald-500 whitespace-nowrap">
-                    Connected
+                    Connected{accountOfRow[l.taken_by.id] ? ` to @${accountOfRow[l.taken_by.id]}` : ''}
                   </span>
-                ) : l.suggested_account_id ? (
-                  <Button
-                    variant="primary"
-                    onClick={() => connect(l)}
-                    loading={connectingId === l.id}
-                  >
-                    Connect to @{l.suggested_username}
-                  </Button>
                 ) : (
-                  <span className={`text-[11px] px-2 py-1 whitespace-nowrap ${text3}`}>No matching account</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <select
+                      value={picked[l.id] ?? l.suggested_account_id ?? ''}
+                      onChange={e => setPicked(prev => ({ ...prev, [l.id]: e.target.value }))}
+                      className={`rounded-lg px-2 py-1.5 text-[12px] outline-none max-w-[220px] ${inputCls}`}
+                    >
+                      <option value="">Choose account…</option>
+                      {socialAccounts.filter(a => a.is_active).map(a => (
+                        <option key={a.id} value={a.id}>
+                          @{a.username}{rowOfAccount[a.id]?.infloww_link_id ? ' (replaces its current link)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="primary"
+                      onClick={() => connect(l, (picked[l.id] ?? l.suggested_account_id) || null)}
+                      loading={connectingId === l.id}
+                      disabled={!(picked[l.id] ?? l.suggested_account_id)}
+                    >
+                      Connect
+                    </Button>
+                  </div>
                 )}
               </div>
             ))}

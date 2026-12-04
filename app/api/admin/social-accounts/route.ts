@@ -120,7 +120,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'creator_id, platform, and username are required' }, { status: 400 })
   }
 
-  const gate = await requireCreatorAccess(creator_id, 'edit_social')
+  // Adding an account is part of connecting its tracking link, so whoever may
+  // connect links for this creator (`input_conversions`) may add the account
+  // the link belongs to. Renaming and deleting stay super-admin only.
+  let gate = await requireCreatorAccess(creator_id, 'edit_social')
+  if (!gate.ok && gate.status === 403) gate = await requireCreatorAccess(creator_id, 'input_conversions')
   if (!gate.ok) return guardResponse(gate)
 
   const supabase = createServerSupabaseClient()
@@ -132,6 +136,22 @@ export async function POST(req: NextRequest) {
     .single()
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+
+  // Keep the funnel's manager grouping complete: when all of the creator's
+  // other accounts are run by one manager, the new one is theirs too. Best
+  // effort — the column is newer than this route.
+  try {
+    const { data: siblings } = await supabase
+      .from('social_accounts')
+      .select('manager')
+      .eq('creator_id', creator_id)
+      .neq('id', data.id)
+    const managers = Array.from(new Set((siblings || []).map(s => s.manager).filter(Boolean)))
+    if (managers.length === 1) {
+      await supabase.from('social_accounts').update({ manager: managers[0] }).eq('id', data.id)
+      data.manager = managers[0]
+    }
+  } catch { /* no manager column yet */ }
 
   let link = null
   if (tracking_link && (tracking_link.infloww_link_id || tracking_link.url || tracking_link.label)) {

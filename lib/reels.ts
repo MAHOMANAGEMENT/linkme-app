@@ -302,6 +302,9 @@ export async function scrapeReelsFallbackBatch(usernames: string[], nowIso: stri
         maxPostsPerAccount: FALLBACK_POSTS_PER_ACCOUNT,
         sinceDate: fallbackSinceDate(nowIso),
         includeViews: true,
+        // Reels kept off the profile grid (Reels tab only) are left out by
+        // default — for some accounts that is every reel they post.
+        includeOffGridReels: true,
         // No media filter on purpose: with `video` the actor kept paging
         // through an account that only posts carousels and never returned.
       }),

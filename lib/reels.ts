@@ -64,6 +64,10 @@ const FALLBACK_TIMEOUT_SECS = 90
  *  off loses its whole batch for the day. */
 const FALLBACK_BATCH_SIZE = 5
 
+/** Runs of the second actor in flight at once. All of them, in practice: the
+ *  second pass starts late in the cron's window and has no time for rounds. */
+const FALLBACK_CONCURRENCY = 10
+
 /** Usernames per Apify run. The reel scraper is slower than the profile one. */
 const BATCH_SIZE = 8
 
@@ -488,10 +492,14 @@ export async function scrapeAndSaveReels(
 
     const fallbackBatches: ReelAccount[][] = []
     for (let i = 0; i < empty.length; i += FALLBACK_BATCH_SIZE) fallbackBatches.push(empty.slice(i, i + FALLBACK_BATCH_SIZE))
-    for (let i = 0; i < fallbackBatches.length; i += CONCURRENCY) {
-      // Each run may take FALLBACK_TIMEOUT_SECS; do not start one that cannot finish.
-      if (opts.deadlineMs && Date.now() > opts.deadlineMs) break
-      await Promise.all(fallbackBatches.slice(i, i + CONCURRENCY).map(runFallback))
+    for (let i = 0; i < fallbackBatches.length; i += FALLBACK_CONCURRENCY) {
+      // Each run may take FALLBACK_TIMEOUT_SECS; do not start one that cannot
+      // finish — and say which accounts were left out.
+      if (opts.deadlineMs && Date.now() > opts.deadlineMs) {
+        for (const batch of fallbackBatches.slice(i)) skipped.push(...batch.map(a => a.username))
+        break
+      }
+      await Promise.all(fallbackBatches.slice(i, i + FALLBACK_CONCURRENCY).map(runFallback))
     }
   }
 

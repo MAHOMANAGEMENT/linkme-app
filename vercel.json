@@ -10,7 +10,7 @@
     },
     {
       "path": "/api/cron/reel-views-second",
-      "schedule": "20 5 * * *"
+      "schedule": "20,45 5 * * *"
     },
     {
       "path": "/api/cron/infloww-links/0",

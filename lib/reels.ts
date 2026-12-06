@@ -62,11 +62,11 @@ const FALLBACK_TIMEOUT_SECS = 150
 
 /** Usernames per run of the second actor — small, because a run that is cut
  *  off loses its whole batch for the day. */
-const FALLBACK_BATCH_SIZE = 4
+const FALLBACK_BATCH_SIZE = 3
 
 /** Runs of the second actor in flight at once. All of them, in practice: the
  *  second pass starts late in the cron's window and has no time for rounds. */
-const FALLBACK_CONCURRENCY = 20
+const FALLBACK_CONCURRENCY = 24
 
 /** Usernames per Apify run. The reel scraper is slower than the profile one. */
 const BATCH_SIZE = 8
@@ -286,21 +286,31 @@ export function fallbackSinceDate(nowIso: string, days = FALLBACK_WINDOW_DAYS): 
   return new Date(Date.parse(nowIso) - days * 86_400_000).toISOString().slice(0, 10)
 }
 
+/** Run states after which nothing more will be written to the dataset. */
+const RUN_OVER = new Set(['SUCCEEDED', 'FAILED', 'TIMED-OUT', 'ABORTED'])
+
 /**
  * One run of the second actor. Returns its items in the first actor's shape.
- * The run is cut off after FALLBACK_TIMEOUT_SECS; Apify then answers with an
- * error and the batch stays without views until the next run.
+ *
+ * The run is started, waited for, and its dataset read — whatever state it
+ * ended in. On a slow morning this actor stops itself shortly before its time
+ * limit and reports the run as FAILED although it delivered (and billed) most
+ * of the posts; the one-call `run-sync-get-dataset-items` answers such a run
+ * with an error, and on 6 Dec that threw away every reading of the day.
+ * Accounts the run did not get to simply have no items and are asked for again
+ * by the next run of the job.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function scrapeReelsFallbackBatch(usernames: string[], nowIso: string): Promise<any[]> {
   if (!APIFY_TOKEN) throw new Error('APIFY_API_TOKEN is not set')
   if (usernames.length === 0) return []
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${APIFY_TOKEN}` }
 
-  const res = await fetch(
-    `https://api.apify.com/v2/acts/${REEL_FALLBACK_ACTOR}/run-sync-get-dataset-items?timeout=${FALLBACK_TIMEOUT_SECS}`,
+  const started = await fetch(
+    `https://api.apify.com/v2/acts/${REEL_FALLBACK_ACTOR}/runs?timeout=${FALLBACK_TIMEOUT_SECS}&waitForFinish=60`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${APIFY_TOKEN}` },
+      headers,
       body: JSON.stringify({
         usernames,
         maxPostsPerAccount: FALLBACK_POSTS_PER_ACCOUNT,
@@ -315,9 +325,29 @@ export async function scrapeReelsFallbackBatch(usernames: string[], nowIso: stri
       cache: 'no-store',
     },
   )
+  if (!started.ok) {
+    const body = await started.text().catch(() => '')
+    throw new Error(`Apify returned ${started.status}: ${body.slice(0, 200)}`)
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let run: any = (await started.json())?.data
+  if (!run?.id) throw new Error('Apify started no run')
+
+  // Apify ends the run at FALLBACK_TIMEOUT_SECS; a little longer for it to settle.
+  const giveUpAt = Date.now() + (FALLBACK_TIMEOUT_SECS + 15) * 1000
+  while (!RUN_OVER.has(run.status) && Date.now() < giveUpAt) {
+    const res = await fetch(`https://api.apify.com/v2/actor-runs/${run.id}?waitForFinish=30`, { headers, cache: 'no-store' })
+    if (res.ok) run = (await res.json())?.data ?? run
+    else await new Promise(resolve => setTimeout(resolve, 3000))
+  }
+
+  const res = await fetch(
+    `https://api.apify.com/v2/datasets/${run.defaultDatasetId}/items?clean=true&format=json`,
+    { headers, cache: 'no-store' },
+  )
   if (!res.ok) {
     const body = await res.text().catch(() => '')
-    throw new Error(`Apify returned ${res.status}: ${body.slice(0, 200)}`)
+    throw new Error(`Apify returned ${res.status} for the results (run ${run.status}): ${body.slice(0, 160)}`)
   }
   const items = await res.json()
   return Array.isArray(items) ? items.map(fromFallbackItem) : []

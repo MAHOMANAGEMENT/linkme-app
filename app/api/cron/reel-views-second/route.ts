@@ -16,10 +16,12 @@ const UNREACHABLE = new Set(['removed', 'private'])
 // for today is asked for through the second actor (logged-in sessions), which
 // is what reads age-restricted accounts. It used to run at the end of
 // reel-views, but the first pass takes ~200 of the 300 seconds a function may
-// run, and on a slow morning the second pass was cut off before it could save.
+// run, which leaves the second pass no room when its runs are slow.
 //
 // Safe to run again the same day: it only looks at accounts still without a
-// reading, and rows are upserted per reel and day.
+// reading, and rows are upserted per reel and day. It is scheduled twice for
+// that reason — on a slow morning the actor does not get through every
+// account in one run, and the second run asks for the rest.
 export async function GET(req: NextRequest) {
   if (!verifyCronSecret(req)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

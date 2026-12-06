@@ -17,7 +17,7 @@ export function normalizePageUrl(input: string): string {
  * Where to look for a normalised address:
  *  - link-hub stores `domain/path` (or the bare domain for a root page);
  *  - SLT stores the slug only, whatever domain the page is served on — its
- *    pages run on slt.bio and on other domains of the tool (clickylo.co …),
+ *    pages run on slt.bio and on other domains of the tool (clicklo.co …),
  *    and the API does not say which. So the last path segment of ANY address
  *    is also tried as an SLT slug; an address on slt.bio itself is never a
  *    link-hub page.

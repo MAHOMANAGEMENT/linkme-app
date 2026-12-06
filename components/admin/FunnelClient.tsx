@@ -793,10 +793,10 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
               {findError && <p className="text-[12px] text-red-400">{findError}</p>}
               {foundPages && foundPages.length === 0 && (
                 <p className={`text-[12px] ${text2}`}>
-                  No page with this address has reported visitors yet. slt.bio pages (also on clickylo.co and its other
-                  domains) only show up after their first visitor — once that happens, a page named exactly like the
-                  Instagram account is matched to it automatically, nothing to assign. If the page has had visitors for
-                  days and is still missing, check the spelling of the link in the story, or the page lives in another tool.
+                  The link tools have reported no visitor for this address. A clicklo.co page only shows up after its
+                  first visitor — then a page named exactly like the Instagram account is matched to it automatically,
+                  nothing to assign. If the page clearly has visitors and is still missing, it was built under a
+                  different clicklo.co login than the one connected here: tell an admin which login it is in.
                 </p>
               )}
               {foundPages && foundPages.map(fp => {

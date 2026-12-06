@@ -19,7 +19,17 @@
 
 import { createServerSupabaseClient } from '@/lib/supabase'
 
-const SLT_API_KEY = process.env.SLT_API_KEY
+/**
+ * One key per SLT account. A key only sees the pages of the account it was
+ * made in — pages a manager built under another login (found 6 Dec: six live
+ * pages, one with ~40 link clicks a day) are invisible to the first key. Each
+ * further account gets its own variable.
+ */
+export function sltApiKeys(env: Record<string, string | undefined> = process.env): string[] {
+  return [env.SLT_API_KEY, env.SLT_API_KEY_2, env.SLT_API_KEY_3, env.SLT_API_KEY_4]
+    .map(k => (k || '').trim())
+    .filter(Boolean)
+}
 const SLT_BASE = 'https://api.slt.bio/v1'
 
 /** Source tag in link_page_daily. link-hub will use its own. */
@@ -114,11 +124,10 @@ export function sltWindows(days: number, size = WINDOW_DAYS): { from: number; to
 
 /** One /v1/summary request for an inclusive range of UTC days. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function fetchSltRange(from: string, to: string): Promise<any> {
-  if (!SLT_API_KEY) throw new Error('SLT_API_KEY is not set')
+async function fetchSltRange(from: string, to: string, key: string): Promise<any> {
   // limit=1 trims the per-country `summary` rows, which are not used here.
   const res = await fetch(`${SLT_BASE}/summary?from=${from}&to=${to}&limit=1`, {
-    headers: { Authorization: `Bearer ${SLT_API_KEY}` },
+    headers: { Authorization: `Bearer ${key}` },
     cache: 'no-store',
   })
   if (!res.ok) {
@@ -135,15 +144,16 @@ async function fetchSltRange(from: string, to: string): Promise<any> {
 async function fetchSltVisitors(
   window: { from: number; to: number },
   now: Date,
+  key: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any[]> {
-  const payload = await fetchSltRange(utcDay(now, window.from), utcDay(now, window.to))
+  const payload = await fetchSltRange(utcDay(now, window.from), utcDay(now, window.to), key)
   const visitors = Array.isArray(payload?.visitors) ? payload.visitors : []
   if (visitors.length < SLT_ROW_CAP || window.from === window.to) return visitors
 
   const mid = Math.floor((window.from + window.to) / 2)
-  const older = await fetchSltVisitors({ from: window.from, to: mid + 1 }, now)
-  const newer = await fetchSltVisitors({ from: mid, to: window.to }, now)
+  const older = await fetchSltVisitors({ from: window.from, to: mid + 1 }, now, key)
+  const newer = await fetchSltVisitors({ from: mid, to: window.to }, now, key)
   return [...older, ...newer]
 }
 
@@ -183,8 +193,33 @@ export async function syncSltTraffic(
   const now = new Date()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const visitors: any[] = []
-  for (const window of sltWindows(days)) {
-    visitors.push(...(await fetchSltVisitors(window, now)))
+  const keys = sltApiKeys()
+  if (keys.length === 0) throw new Error('SLT_API_KEY is not set')
+  for (const key of keys) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const recent: any[] = []
+    for (const window of sltWindows(days)) {
+      recent.push(...(await fetchSltVisitors(window, now, key)))
+    }
+    visitors.push(...recent)
+    if (days >= SLT_MAX_DAYS) continue
+
+    // A page never stored before — a new page, or a whole account whose key
+    // was just added — gets its full history, not only the last week.
+    const slugs = Array.from(new Set(buildSltRows({ visitors: recent }, now.toISOString()).map(r => r.page_key)))
+    if (slugs.length === 0) continue
+    const { data: known } = await supabase
+      .from('link_page_daily')
+      .select('page_key')
+      .eq('source', SLT_SOURCE)
+      .in('page_key', slugs)
+      .lt('day', utcDay(now, 1))
+      .limit(5000)
+    const have = new Set((known || []).map(r => r.page_key))
+    if (slugs.every(slug => have.has(slug))) continue
+    for (const window of sltWindows(SLT_MAX_DAYS)) {
+      visitors.push(...(await fetchSltVisitors(window, now, key)))
+    }
   }
   const rows = buildSltRows({ visitors }, now.toISOString())
 

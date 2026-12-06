@@ -455,6 +455,15 @@ describe('finding a link page by its address', () => {
   })
 
   it('tries the slug of any other domain too — SLT serves pages on several', () => {
-    expect(pageLookupKeys('clickylo.co/jessyathebarn')).toEqual({ linkhub: ['clickylo.co/jessyathebarn'], slt: 'jessyathebarn' })
+    expect(pageLookupKeys('clicklo.co/jessyathebarn')).toEqual({ linkhub: ['clicklo.co/jessyathebarn'], slt: 'jessyathebarn' })
+  })
+})
+
+import { sltApiKeys } from '@/lib/slt'
+
+describe('SLT accounts', () => {
+  it('reads one key per account and skips empty ones', () => {
+    expect(sltApiKeys({ SLT_API_KEY: 'a', SLT_API_KEY_2: ' b ', SLT_API_KEY_3: '' })).toEqual(['a', 'b'])
+    expect(sltApiKeys({})).toEqual([])
   })
 })

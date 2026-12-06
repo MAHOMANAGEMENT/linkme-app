@@ -58,15 +58,15 @@ const FALLBACK_WINDOW_DAYS = 7
 export const FALLBACK_POSTS_PER_ACCOUNT = Number(process.env.REEL_FALLBACK_POSTS) || 30
 
 /** An Apify run of the second actor is cut off after this long (it can hang). */
-const FALLBACK_TIMEOUT_SECS = 90
+const FALLBACK_TIMEOUT_SECS = 150
 
 /** Usernames per run of the second actor — small, because a run that is cut
  *  off loses its whole batch for the day. */
-const FALLBACK_BATCH_SIZE = 5
+const FALLBACK_BATCH_SIZE = 4
 
 /** Runs of the second actor in flight at once. All of them, in practice: the
  *  second pass starts late in the cron's window and has no time for rounds. */
-const FALLBACK_CONCURRENCY = 10
+const FALLBACK_CONCURRENCY = 20
 
 /** Usernames per Apify run. The reel scraper is slower than the profile one. */
 const BATCH_SIZE = 8
@@ -364,7 +364,7 @@ export async function scrapeReelsBatch(usernames: string[]): Promise<any[]> {
  */
 export async function scrapeAndSaveReels(
   accounts: ReelAccount[],
-  opts: { deadlineMs?: number } = {},
+  opts: { deadlineMs?: number; secondSource?: boolean } = {},
 ): Promise<{ results: ReelAccountResult[]; skipped: string[]; dailySaved: boolean; dailyError?: string }> {
   const supabase = createServerSupabaseClient()
   const results: ReelAccountResult[] = []
@@ -436,72 +436,110 @@ export async function scrapeAndSaveReels(
     await Promise.all(batches.slice(i, i + CONCURRENCY).map(runBatch))
   }
 
-  // Second pass: accounts the first actor read nothing for. A failure here
-  // never turns an account into an error — it simply stays without views.
-  if (REEL_FALLBACK_ACTOR && REEL_FALLBACK_ACTOR !== 'off') {
+  // Second pass: accounts the first actor read nothing for. The nightly job
+  // leaves it to its own cron (see scrapeReelsSecondSource) — both passes do
+  // not fit into one function's time limit.
+  if (opts.secondSource !== false) {
     const byId = new Map(accounts.map(a => [a.id, a]))
     const empty = results
       .filter(r => r.status === 'ok' && r.reels === 0)
       .map(r => byId.get(r.account_id))
       .filter((a): a is ReelAccount => !!a)
-
-    const runFallback = async (batch: ReelAccount[]) => {
-      const nowIso = new Date().toISOString()
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let items: any[]
-      try {
-        items = await scrapeReelsFallbackBatch(batch.map(a => a.username), nowIso)
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        for (const a of batch) {
-          const r = results.find(x => x.account_id === a.id)
-          if (r && !r.note) r.note = `second source failed: ${message}`.slice(0, 200)
-        }
-        return
-      }
-      const { posts, daily } = buildReelRows(items, batch, nowIso)
-      // Say why an account stays empty: read, but nothing in it carries views.
-      for (const a of batch) {
-        if (posts.some(p => p.social_account_id === a.id)) continue
-        const seen = items.filter(i => handleOf(i) === a.username.toLowerCase()).length
-        const r = results.find(x => x.account_id === a.id)
-        if (r && seen > 0) r.note = `${seen} posts in the last ${FALLBACK_WINDOW_DAYS} days, none of them a reel`
-      }
-      if (posts.length === 0) return
-      const { error } = await supabase
-        .from('social_posts')
-        .upsert(posts, { onConflict: 'social_account_id,post_short_code' })
-      if (error) return
-      const { error: dailyErr } = await supabase
-        .from('social_post_daily')
-        .upsert(daily, { onConflict: 'social_account_id,post_short_code,snap_date' })
-      if (dailyErr) {
-        dailySaved = false
-        dailyError = dailyErr.message
-      }
-      for (const a of batch) {
-        const own = posts.filter(p => p.social_account_id === a.id)
-        const r = results.find(x => x.account_id === a.id)
-        if (!r || own.length === 0) continue
-        r.reels = own.length
-        r.views = own.reduce((sum, p) => sum + p.video_view_count, 0)
-        r.source = 'fallback'
-        delete r.note
+    const second = await scrapeReelsSecondSource(empty, { deadlineMs: opts.deadlineMs })
+    for (const r2 of second.results) {
+      const r = results.find(x => x.account_id === r2.account_id)
+      if (!r) continue
+      if (r2.reels > 0) {
+        r.reels = r2.reels; r.views = r2.views; r.source = 'fallback'; delete r.note
+      } else if (r2.note) {
+        r.note = r2.note
       }
     }
+    skipped.push(...second.skipped)
+    if (!second.dailySaved) { dailySaved = false; dailyError = second.dailyError }
+  }
 
-    const fallbackBatches: ReelAccount[][] = []
-    for (let i = 0; i < empty.length; i += FALLBACK_BATCH_SIZE) fallbackBatches.push(empty.slice(i, i + FALLBACK_BATCH_SIZE))
-    for (let i = 0; i < fallbackBatches.length; i += FALLBACK_CONCURRENCY) {
-      // Each run may take FALLBACK_TIMEOUT_SECS; do not start one that cannot
-      // finish — and say which accounts were left out.
-      if (opts.deadlineMs && Date.now() > opts.deadlineMs) {
-        for (const batch of fallbackBatches.slice(i)) skipped.push(...batch.map(a => a.username))
-        break
+  return { results, skipped, dailySaved, dailyError }
+}
+
+/**
+ * Reel views through the second actor (logged-in sessions), for accounts the
+ * first one reads nothing for — Instagram hides an age-restricted account's
+ * reels from logged-out visitors.
+ *
+ * All runs start together: each may take FALLBACK_TIMEOUT_SECS, so there is no
+ * time for rounds. A failed run never makes an account an error; it stays
+ * without views and says why in `note`.
+ */
+export async function scrapeReelsSecondSource(
+  accounts: ReelAccount[],
+  opts: { deadlineMs?: number } = {},
+): Promise<{ results: ReelAccountResult[]; skipped: string[]; dailySaved: boolean; dailyError?: string }> {
+  const results: ReelAccountResult[] = accounts.map(a => ({
+    account_id: a.id, username: a.username, status: 'ok', reels: 0, views: 0,
+  }))
+  const skipped: string[] = []
+  let dailySaved = true
+  let dailyError: string | undefined
+  if (accounts.length === 0 || !REEL_FALLBACK_ACTOR || REEL_FALLBACK_ACTOR === 'off') {
+    return { results, skipped, dailySaved }
+  }
+  const supabase = createServerSupabaseClient()
+
+  const runFallback = async (batch: ReelAccount[]) => {
+    const nowIso = new Date().toISOString()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let items: any[]
+    try {
+      items = await scrapeReelsFallbackBatch(batch.map(a => a.username), nowIso)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      for (const a of batch) {
+        const r = results.find(x => x.account_id === a.id)
+        if (r) r.note = `second source failed: ${message}`.slice(0, 200)
       }
-      await Promise.all(fallbackBatches.slice(i, i + FALLBACK_CONCURRENCY).map(runFallback))
+      return
+    }
+    const { posts, daily } = buildReelRows(items, batch, nowIso)
+    // Say why an account stays empty: read, but nothing in it carries views.
+    for (const a of batch) {
+      if (posts.some(p => p.social_account_id === a.id)) continue
+      const seen = items.filter(i => handleOf(i) === a.username.toLowerCase()).length
+      const r = results.find(x => x.account_id === a.id)
+      if (r && seen > 0) r.note = `${seen} posts in the last ${FALLBACK_WINDOW_DAYS} days, none of them a reel`
+    }
+    if (posts.length === 0) return
+    const { error } = await supabase
+      .from('social_posts')
+      .upsert(posts, { onConflict: 'social_account_id,post_short_code' })
+    if (error) return
+    const { error: dailyErr } = await supabase
+      .from('social_post_daily')
+      .upsert(daily, { onConflict: 'social_account_id,post_short_code,snap_date' })
+    if (dailyErr) {
+      dailySaved = false
+      dailyError = dailyErr.message
+    }
+    for (const a of batch) {
+      const own = posts.filter(p => p.social_account_id === a.id)
+      const r = results.find(x => x.account_id === a.id)
+      if (!r || own.length === 0) continue
+      r.reels = own.length
+      r.views = own.reduce((sum, p) => sum + p.video_view_count, 0)
+      r.source = 'fallback'
+      delete r.note
     }
   }
 
+  const batches: ReelAccount[][] = []
+  for (let i = 0; i < accounts.length; i += FALLBACK_BATCH_SIZE) batches.push(accounts.slice(i, i + FALLBACK_BATCH_SIZE))
+  for (let i = 0; i < batches.length; i += FALLBACK_CONCURRENCY) {
+    // Do not start a run that cannot finish — and say which accounts were left out.
+    if (opts.deadlineMs && Date.now() > opts.deadlineMs) {
+      for (const batch of batches.slice(i)) skipped.push(...batch.map(a => a.username))
+      break
+    }
+    await Promise.all(batches.slice(i, i + FALLBACK_CONCURRENCY).map(runFallback))
+  }
   return { results, skipped, dailySaved, dailyError }
 }

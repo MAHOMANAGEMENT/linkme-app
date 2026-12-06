@@ -43,7 +43,9 @@ export async function GET(req: NextRequest) {
 
   const { results, skipped, dailySaved, dailyError } = await scrapeAndSaveReels(
     reachable.map(a => ({ id: a.id, username: a.username })),
-    { deadlineMs: startedAt + TIME_BUDGET_MS },
+    // The second source has its own cron ten minutes later (reel-views-second):
+    // this pass alone takes most of the window.
+    { deadlineMs: startedAt + TIME_BUDGET_MS, secondSource: false },
   )
 
   const errors = results.filter(r => r.status === 'error')

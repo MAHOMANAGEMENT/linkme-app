@@ -13,6 +13,10 @@
       "schedule": "20,45 5 * * *"
     },
     {
+      "path": "/api/cron/reel-views-second?late=1",
+      "schedule": "0 8 * * *"
+    },
+    {
       "path": "/api/cron/infloww-links/0",
       "schedule": "30 4 * * *"
     },

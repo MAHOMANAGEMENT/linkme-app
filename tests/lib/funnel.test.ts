@@ -444,7 +444,7 @@ describe('finding a link page by its address', () => {
   })
 
   it('looks a link-hub page up under domain/path', () => {
-    expect(pageLookupKeys('celinewest.com/horsediary')).toEqual({ linkhub: ['celinewest.com/horsediary'], slt: null })
+    expect(pageLookupKeys('celinewest.com/horsediary').linkhub).toEqual(['celinewest.com/horsediary'])
     expect(pageLookupKeys('celinewest.com')).toEqual({ linkhub: ['celinewest.com'], slt: null })
   })
 
@@ -452,5 +452,9 @@ describe('finding a link page by its address', () => {
     expect(pageLookupKeys('slt.bio/jessyranch')).toEqual({ linkhub: [], slt: 'jessyranch' })
     expect(pageLookupKeys('jessyranch')).toEqual({ linkhub: [], slt: 'jessyranch' })
     expect(pageLookupKeys('slt.bio')).toEqual({ linkhub: [], slt: null })
+  })
+
+  it('tries the slug of any other domain too — SLT serves pages on several', () => {
+    expect(pageLookupKeys('clickylo.co/jessyathebarn')).toEqual({ linkhub: ['clickylo.co/jessyathebarn'], slt: 'jessyathebarn' })
   })
 })

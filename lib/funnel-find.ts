@@ -16,8 +16,11 @@ export function normalizePageUrl(input: string): string {
 /**
  * Where to look for a normalised address:
  *  - link-hub stores `domain/path` (or the bare domain for a root page);
- *  - SLT stores the slug only — the last path segment of an slt.bio address,
- *    or the whole input when just a slug was pasted.
+ *  - SLT stores the slug only, whatever domain the page is served on — its
+ *    pages run on slt.bio and on other domains of the tool (clickylo.co …),
+ *    and the API does not say which. So the last path segment of ANY address
+ *    is also tried as an SLT slug; an address on slt.bio itself is never a
+ *    link-hub page.
  */
 export function pageLookupKeys(normalized: string): { linkhub: string[]; slt: string | null } {
   const parts = normalized.split('/').filter(Boolean)
@@ -29,6 +32,6 @@ export function pageLookupKeys(normalized: string): { linkhub: string[]; slt: st
   const isSlt = host === 'slt.bio' || host.endsWith('.slt.bio')
   return {
     linkhub: isSlt ? [] : [normalized],
-    slt: isSlt ? (parts.length > 1 ? last : null) : null,
+    slt: parts.length > 1 ? last : null,
   }
 }

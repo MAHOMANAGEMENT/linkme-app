@@ -335,6 +335,7 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
   interface FoundPage {
     source: string; page_key: string; url: string | null; destination_url: string | null
     visitors: number; assigned_to: string | null; ignored: boolean
+    counts_for: string | null; counts_by: 'manual' | 'code' | 'name' | null
   }
   const [findUrl, setFindUrl] = useState('')
   const [finding, setFinding] = useState(false)
@@ -792,8 +793,10 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
               {findError && <p className="text-[12px] text-red-400">{findError}</p>}
               {foundPages && foundPages.length === 0 && (
                 <p className={`text-[12px] ${text2}`}>
-                  This address is not in the data from link-hub or slt.bio. Check the spelling — if it is right, the page lives in
-                  another tool or is not part of the agency&apos;s link-hub workspace, and its visitors cannot be read.
+                  No page with this address has reported visitors yet. slt.bio pages (also on clickylo.co and its other
+                  domains) only show up after their first visitor — once that happens, a page named exactly like the
+                  Instagram account is matched to it automatically, nothing to assign. If the page has had visitors for
+                  days and is still missing, check the spelling of the link in the story, or the page lives in another tool.
                 </p>
               )}
               {foundPages && foundPages.map(fp => {
@@ -805,9 +808,14 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
                     <span className={`text-[11px] ${text3}`}>
                       {fp.source === 'slt' ? 'slt.bio' : 'link-hub'} · {fmt(fp.visitors)} visitors in 30 days
                       {fp.destination_url && <> · sends to {fp.destination_url.replace(/^https?:\/\//, '')}</>}
-                      {fp.assigned_to && <> · now on @{fp.assigned_to}</>}
                       {fp.ignored && <> · marked as not an Instagram page</>}
                     </span>
+                    {fp.counts_for && (
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500">
+                        already counts for @{fp.counts_for}
+                        {fp.counts_by === 'name' ? ' (same name)' : fp.counts_by === 'code' ? ' (its OnlyFans link)' : ' (assigned by hand)'} — nothing to do
+                      </span>
+                    )}
                     <select
                       className={selectCls}
                       value=""
@@ -820,7 +828,7 @@ export default function FunnelClient({ isSuperAdmin, editableCreatorIds }: Props
                           .then(ok => { if (ok) { setFoundPages(null); setFindUrl('') } })
                       }}
                     >
-                      <option value="">Assign to account…</option>
+                      <option value="">{fp.counts_for ? 'Move to another account…' : 'Assign to account…'}</option>
                       {pool.map(a => (
                         <option key={a.id} value={a.id}>@{a.username} · {creatorName.get(a.creator_id) || ''}</option>
                       ))}

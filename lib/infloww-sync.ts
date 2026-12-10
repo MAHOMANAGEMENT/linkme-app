@@ -91,8 +91,47 @@ export interface LinkPassOptions {
   parts?: number
 }
 
-/** Infloww hands out a year of links at most. */
-const FULL_LOOKBACK_DAYS = 365
+/**
+ * How far back a full walk of a creator's links goes. /v1/links has no age
+ * limit — it handed over links from mid-2024 when asked — and the links that
+ * carry most subs are old: on 10 Dec 2026 the main links of half the roster
+ * (made 1–5 Dec 2025) had just slipped out of the one-year walk used until
+ * then, and their subs showed up as "not tracked to any link".
+ */
+export const DEEP_LOOKBACK_DAYS = 1500
+
+/** At least this far every night, whatever is already known. */
+const MIN_LOOKBACK_DAYS = 365
+
+/**
+ * Days of lookback that reach the oldest link already recorded for a creator,
+ * padded by a window. Pure.
+ */
+export function lookbackToOldest(oldestCreatedIso: string | null, nowMs = Date.now()): number {
+  const t = oldestCreatedIso ? new Date(oldestCreatedIso).getTime() : NaN
+  if (Number.isNaN(t)) return DEEP_LOOKBACK_DAYS
+  const days = Math.ceil((nowMs - t) / 86400000) + 31
+  return Math.min(DEEP_LOOKBACK_DAYS, Math.max(MIN_LOOKBACK_DAYS, days))
+}
+
+/**
+ * How far to walk for a creator's links on an ordinary day: back to the oldest
+ * link in infloww_link_totals. A creator with nothing recorded yet gets the
+ * deep walk. A link's creation date never changes, so nothing older can turn
+ * up later — the weekly deep walk is only a safety net for a first walk that
+ * was cut short.
+ */
+export async function knownLookbackDays(creatorId: string): Promise<number> {
+  const supabase = createServerSupabaseClient()
+  const { data } = await supabase
+    .from('infloww_link_totals')
+    .select('link_created_at')
+    .eq('creator_id', creatorId)
+    .not('link_created_at', 'is', null)
+    .order('link_created_at', { ascending: true })
+    .limit(1)
+  return lookbackToOldest(data?.[0]?.link_created_at ?? null)
+}
 
 /**
  * Rows for infloww_link_totals: every tracking link Infloww returned for a
@@ -122,7 +161,8 @@ export async function snapshotCreatorLinkTotals(creatorId: string): Promise<{ li
   const cfg = await getInflowwConfig()
   const inflowwCreatorId = await resolveInflowwCreatorId(creatorId, cfg)
   if (!inflowwCreatorId) throw new Error('This creator is not matched to an Infloww account')
-  const links = await listTrackingLinks(cfg, inflowwCreatorId, FULL_LOOKBACK_DAYS)
+  // On demand always the deep walk: this is how a creator's old links are found.
+  const links = await listTrackingLinks(cfg, inflowwCreatorId, DEEP_LOOKBACK_DAYS)
   const rows = linkTotalRows(creatorId, links, dayString(), new Date().toISOString())
   if (rows.length === 0) return { links: 0, written: false }
   const { error } = await supabase
@@ -145,8 +185,10 @@ function lookbackFor(rows: { infloww_created_at?: string | null }[]): number {
     if (!Number.isNaN(t) && (oldest === null || t < oldest)) oldest = t
   }
   if (oldest === null) return 365
-  // Pad by a window so a link made right on a boundary is still covered.
-  return Math.min(365, Math.ceil((Date.now() - oldest) / 86400000) + 31)
+  // Pad by a window so a link made right on a boundary is still covered. No
+  // cap at a year: a connected link older than that would silently stop
+  // getting snapshots.
+  return Math.min(DEEP_LOOKBACK_DAYS, Math.ceil((Date.now() - oldest) / 86400000) + 31)
 }
 
 function dayString(offsetDays = 0): string {
@@ -173,10 +215,10 @@ function dayString(offsetDays = 0): string {
  * Pass `creatorId` to limit the pass to one creator.
  *
  * The nightly cron passes `opts.part` / `opts.parts` instead. Those runs walk
- * the full year for each of their creators and also record EVERY link's
- * counters in infloww_link_totals — connected or not — which is what lets a
- * creator's subs be split by link name. A full year for the whole roster is
- * ~12 requests per creator against 55 a minute, hence the slices. On-demand
+ * back to each creator's oldest known link (the deep walk on Sundays) and
+ * record EVERY link's counters in infloww_link_totals — connected or not —
+ * which is what lets a creator's subs be split by link name. That is one
+ * request per 31 days of lookback against 55 a minute, hence the slices. On-demand
  * runs skip that table: a second reading the same day would cut the day short.
  */
 export async function runInflowwLinkPass(creatorId?: string, opts: LinkPassOptions = {}): Promise<LinkPassResult> {
@@ -238,6 +280,7 @@ export async function runInflowwLinkPass(creatorId?: string, opts: LinkPassOptio
 
   const today = dayString()
   const yesterday = dayString(-1)
+  const deepNight = new Date().getUTCDay() === 0
 
   for (const creator of creators) {
     const creatorAccounts = accountsByCreator.get(creator.id) || []
@@ -255,8 +298,10 @@ export async function runInflowwLinkPass(creatorId?: string, opts: LinkPassOptio
 
     // One fetch, wide enough for both halves: back to the oldest link we
     // already track, or the discovery window when we track none yet.
+    // Nightly: back to the oldest link this creator is known to have — and on
+    // Sundays the deep walk, in case a first walk was cut short.
     const lookback = nightly
-      ? FULL_LOOKBACK_DAYS
+      ? (deepNight ? DEEP_LOOKBACK_DAYS : Math.max(await knownLookbackDays(creator.id), bound.length > 0 ? lookbackFor(bound) : 0))
       : bound.length > 0 ? lookbackFor(bound) : DISCOVERY_LOOKBACK_DAYS
     let links: InflowwLink[]
     try {

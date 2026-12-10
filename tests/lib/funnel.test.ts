@@ -474,3 +474,20 @@ describe('SLT accounts', () => {
     expect(sltApiKeys({})).toEqual([])
   })
 })
+
+import { lookbackToOldest, DEEP_LOOKBACK_DAYS } from '@/lib/infloww-sync'
+
+describe('how far back a creator\'s links are read', () => {
+  const now = Date.parse('2026-12-10T04:30:00Z')
+  it('reaches the oldest known link, padded by a window', () => {
+    expect(lookbackToOldest('2025-12-01T10:00:00Z', now)).toBe(374 + 31)
+    expect(lookbackToOldest('2024-06-22T00:00:00Z', now)).toBe(902 + 31)
+  })
+  it('never less than a year, never more than the deep walk', () => {
+    expect(lookbackToOldest('2026-11-01T00:00:00Z', now)).toBe(365)
+    expect(lookbackToOldest('2019-01-01T00:00:00Z', now)).toBe(DEEP_LOOKBACK_DAYS)
+  })
+  it('walks deep when nothing is known yet', () => {
+    expect(lookbackToOldest(null, now)).toBe(DEEP_LOOKBACK_DAYS)
+  })
+})

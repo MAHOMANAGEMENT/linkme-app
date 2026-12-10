@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { knownLookbackDays } from '@/lib/infloww-sync'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { requireSuperAdmin, guardResponse } from '@/lib/auth'
 import { loadFunnel } from '@/lib/funnel'
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest) {
     if (!inflowwCreatorId) {
       return NextResponse.json({ error: 'This creator is not matched to an Infloww account' }, { status: 409 })
     }
-    const links = await listTrackingLinks(cfg, inflowwCreatorId, 365)
+    const links = await listTrackingLinks(cfg, inflowwCreatorId, await knownLookbackDays(creatorId))
     const byCode = new Map(links.map(l => [String(l.code).replace(/^c/i, ''), l]))
 
     const supabase = createServerSupabaseClient()

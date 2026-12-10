@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { knownLookbackDays } from '@/lib/infloww-sync'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { requireCreatorAccess, guardResponse } from '@/lib/auth'
 import {
@@ -12,6 +13,9 @@ import {
 // account can offer a real list instead of a free-text URL box. Each link says
 // which of our accounts it looks like it belongs to and whether another
 // tracking link already claims it.
+// The list reaches back to the creator's oldest link — up to ~50 requests.
+export const maxDuration = 60
+
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const gate = await requireCreatorAccess(params.id, 'view_conversions')
   if (!gate.ok) return guardResponse(gate)
@@ -31,7 +35,8 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     }
 
     const [links, accountsRes, takenRes] = await Promise.all([
-      listTrackingLinks(cfg, inflowwCreatorId),
+      // Back to the creator's oldest known link — the big ones are older than a year.
+      knownLookbackDays(params.id).then(days => listTrackingLinks(cfg, inflowwCreatorId, days)),
       supabase.from('social_accounts').select('id, username').eq('creator_id', params.id).eq('is_active', true),
       supabase.from('tracking_links').select('id, label, infloww_link_id').eq('creator_id', params.id).not('infloww_link_id', 'is', null),
     ])

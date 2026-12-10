@@ -5,6 +5,38 @@
       "schedule": "0 4,16 * * *"
     },
     {
+      "path": "/api/cron/infloww-links/0",
+      "schedule": "5 4 * * *"
+    },
+    {
+      "path": "/api/cron/infloww-links/1",
+      "schedule": "10 4 * * *"
+    },
+    {
+      "path": "/api/cron/infloww-links/2",
+      "schedule": "15 4 * * *"
+    },
+    {
+      "path": "/api/cron/infloww-links/3",
+      "schedule": "20 4 * * *"
+    },
+    {
+      "path": "/api/cron/infloww-links/4",
+      "schedule": "25 4 * * *"
+    },
+    {
+      "path": "/api/cron/infloww-links/5",
+      "schedule": "30 4 * * *"
+    },
+    {
+      "path": "/api/cron/infloww-links/6",
+      "schedule": "35 4 * * *"
+    },
+    {
+      "path": "/api/cron/infloww-links/7",
+      "schedule": "40 4 * * *"
+    },
+    {
       "path": "/api/cron/reel-views",
       "schedule": "10 5 * * *"
     },
@@ -15,18 +47,6 @@
     {
       "path": "/api/cron/reel-views-second?late=1",
       "schedule": "0 8 * * *"
-    },
-    {
-      "path": "/api/cron/infloww-links/0",
-      "schedule": "30 4 * * *"
-    },
-    {
-      "path": "/api/cron/infloww-links/1",
-      "schedule": "36 4 * * *"
-    },
-    {
-      "path": "/api/cron/infloww-links/2",
-      "schedule": "42 4 * * *"
     },
     {
       "path": "/api/cron/revenue-cache",

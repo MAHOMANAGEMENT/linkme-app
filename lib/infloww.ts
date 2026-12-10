@@ -169,6 +169,46 @@ export async function listTrackingLinks(
   return [...byId.values()].sort((a, b) => (b.createdTime || '').localeCompare(a.createdTime || ''))
 }
 
+/**
+ * One /v1/links window, as asked — any link type, any age. For finding out
+ * what the API will and will not hand over (links older than a year, TRIAL
+ * links); the nightly reading goes through listTrackingLinks.
+ */
+export async function probeLinks(
+  cfg: InflowwConfig,
+  inflowwCreatorId: string,
+  linkType: string,
+  startDaysAgo: number,
+  endDaysAgo: number,
+): Promise<{ name: string; code: string; subCount: number; clickCount: number; createdTime: string | null }[]> {
+  const now = Date.now()
+  const out: { name: string; code: string; subCount: number; clickCount: number; createdTime: string | null }[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < 10; page++) {
+    const params: Record<string, string> = {
+      creatorId: inflowwCreatorId,
+      linkType,
+      limit: '100',
+      startTime: isoAt(new Date(now - startDaysAgo * 86400000)),
+      endTime: isoAt(new Date(now - endDaysAgo * 86400000)),
+    }
+    if (cursor) params.cursor = cursor
+    const body = await call(cfg, '/v1/links', params)
+    for (const l of body?.data?.list || []) {
+      out.push({
+        name: l.name || '',
+        code: l.code != null ? String(l.code) : '',
+        subCount: toNum(l.subCount),
+        clickCount: toNum(l.clickCount),
+        createdTime: l.createdTime ? new Date(toNum(l.createdTime)).toISOString() : null,
+      })
+    }
+    if (!body?.hasMore || !body?.cursor) break
+    cursor = String(body.cursor)
+  }
+  return out
+}
+
 // ─── Matching an Infloww link to one of our IG accounts ─────────────────────
 //
 // The team names links by hand, e.g. "IG sophiaawesst 11.10" or

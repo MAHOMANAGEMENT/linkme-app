@@ -230,12 +230,34 @@ export default function CreatorFunnelTable({ creators, creatorDaily, expectation
               ))}
               {table.untracked_subs !== null && (
                 <tr className={`border-t ${border}`}>
-                  <td className={`px-3 pl-5 py-2 text-[12.5px] ${text2}`}>Subs not tracked to any link</td>
+                  <td className={`px-3 pl-5 py-2 text-[12.5px] ${text2}`}>
+                    Subs not tracked to any link
+                    <span className={`block text-[11px] ${text3}`}>
+                      Subscribed without a tracking link (profile opened directly, OnlyFans search, a link older than a
+                      year or a free-trial link){table.untracked_share_read !== null && <> — {pct(table.untracked_share_read)} of the subs on the days all links were read</>}
+                    </span>
+                  </td>
                   <td className={`${td} ${text3}`}>—</td>
                   <td className={`${td} ${text3}`}>—</td>
                   <td className={`${td} ${text3}`}>—</td>
                   <td className={`${td} font-medium ${text2}`}>{num(table.untracked_subs)}</td>
                   <td className={`${td} pr-5 ${text2}`}>{pct(table.untracked_share)}</td>
+                </tr>
+              )}
+              {table.unread_subs !== null && table.unread_subs > 0 && (
+                <tr className={`border-t ${border}`}>
+                  <td className={`px-3 pl-5 py-2 text-[12.5px] ${text2}`}>
+                    Not measured
+                    <span className={`block text-[11px] ${text3}`}>
+                      Subs on days before all of this creator&apos;s OnlyFans links were read daily — they may well have
+                      come through a link; nobody counted
+                    </span>
+                  </td>
+                  <td className={`${td} ${text3}`}>—</td>
+                  <td className={`${td} ${text3}`}>—</td>
+                  <td className={`${td} ${text3}`}>—</td>
+                  <td className={`${td} font-medium ${text3}`}>{num(table.unread_subs)}</td>
+                  <td className={`${td} pr-5 ${text3}`}>{pct(table.unread_share)}</td>
                 </tr>
               )}
             </tbody>

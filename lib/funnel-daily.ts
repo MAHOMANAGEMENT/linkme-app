@@ -124,11 +124,19 @@ export function buildDailyRows(
       children.push(...linkRows)
       if (hasTotals) {
         values = c.total_subs.map((total, i) => (total === null ? known[i] : total))
+        // Only where all of the creator's links were read that day; before
+        // that the remainder is not "untracked", it is not measured.
+        const read = (i: number) => (
+          c.other_links.length > 0
+            ? c.other_links.some(l => (l.subs[i] ?? null) !== null)
+            : (tracked[i] ?? null) !== null
+        )
         children.push({
           key: `rest:${c.id}`,
           name: 'Not tracked to any link',
+          sub: 'on days all OF links were read',
           rest: true,
-          values: c.total_subs.map((total, i) => (total === null ? null : Math.max(0, total - (known[i] ?? 0)))),
+          values: c.total_subs.map((total, i) => (total === null || !read(i) ? null : Math.max(0, total - (known[i] ?? 0)))),
         })
       }
     } else if (opts.metric === 'visitors' || opts.metric === 'clickers') {

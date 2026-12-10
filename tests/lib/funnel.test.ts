@@ -369,8 +369,15 @@ describe('buildCreatorTable', () => {
     expect(table.links).toHaveLength(1)
     expect(table.links[0]).toMatchObject({ name: 'old main link', subs: 5 })
     expect(table.links[0].share).toBeCloseTo(5 / 30)
-    expect(table.untracked_subs).toBe(13)
-    expect(table.untracked_share).toBeCloseTo(13 / 30)
+    // 1 Dec: every link was read, so the 7 left over really came through no
+    // link. 2 Dec: the unconnected link has no reading — the 6 left over are
+    // not measured, not untracked.
+    expect(table.untracked_subs).toBe(7)
+    expect(table.untracked_share).toBeCloseTo(7 / 30)
+    expect(table.untracked_share_read).toBeCloseTo(7 / 20)
+    expect(table.unread_subs).toBe(6)
+    expect(table.unread_share).toBeCloseTo(6 / 30)
+    expect(table.days[1]).toMatchObject({ untracked_subs: null, unread_subs: 6 })
     expect(table.other).toEqual({ visitors: 30, clicks: 15 })
   })
 

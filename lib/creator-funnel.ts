@@ -41,8 +41,14 @@ export interface CreatorDay {
   other: { visitors: number | null; clicks: number | null } | null
   /** OnlyFans links without an account that brought subs that day. */
   links: LinkShare[]
-  /** New subs neither an account nor any known link accounts for. */
+  /**
+   * New subs neither an account nor any known link accounts for — only on a
+   * day all of the creator's OnlyFans links were read. Before that (and for a
+   * creator whose links cannot be read at all) the remainder says nothing
+   * about tracking: it is simply not measured, and lands in `unread_subs`.
+   */
   untracked_subs: number | null
+  unread_subs: number | null
 }
 
 export interface CreatorTable {
@@ -54,6 +60,11 @@ export interface CreatorTable {
   links: (LinkShare & { share: number | null })[]
   untracked_subs: number | null
   untracked_share: number | null
+  /** The same remainder as a share of the subs on the days links were read. */
+  untracked_share_read: number | null
+  /** Remainder on days the creator's unconnected links were not read yet. */
+  unread_subs: number | null
+  unread_share: number | null
 }
 
 function addDay(day: string, n: number): string {
@@ -92,6 +103,9 @@ export function buildCreatorTable(input: {
   // tracked split, so those are summed separately.
   let comparedSubs: number | null = null
   let comparedTracked: number | null = null
+  let readSubs: number | null = null
+  let untrackedSum: number | null = null
+  let unreadSum: number | null = null
 
   for (let date = to; date >= from; date = addDay(date, -1)) {
     const i = index.get(date)
@@ -144,10 +158,25 @@ export function buildCreatorTable(input: {
 
     if (entered === null && views === null && visitors === null && clicks === null) continue
 
-    const untracked = entered !== null && i !== undefined ? Math.max(0, entered - (tracked ?? 0)) : null
+    // Were all of the creator's links read that day? With unconnected links,
+    // when one of them has a reading; without any, when an account has.
+    const linksRead = i !== undefined && (
+      otherLinks.length > 0
+        ? otherLinks.some(l => (l.subs[i] ?? null) !== null)
+        : accounts.some(a => (a.subs[i] ?? null) !== null)
+    )
+    const rest = entered !== null && i !== undefined ? Math.max(0, entered - (tracked ?? 0)) : null
+    const untracked = linksRead ? rest : null
+    const unread = linksRead ? null : rest
     if (entered !== null && i !== undefined) {
       comparedSubs = addNullable(comparedSubs, entered)
       comparedTracked = addNullable(comparedTracked, tracked ?? 0)
+      if (linksRead) {
+        readSubs = addNullable(readSubs, entered)
+        untrackedSum = addNullable(untrackedSum, rest)
+      } else {
+        unreadSum = addNullable(unreadSum, rest)
+      }
     }
 
     totalViews = addNullable(totalViews, views)
@@ -168,10 +197,11 @@ export function buildCreatorTable(input: {
       other,
       links: links.sort((a, b) => (b.subs ?? 0) - (a.subs ?? 0)),
       untracked_subs: untracked,
+      unread_subs: unread,
     })
   }
 
-  const untrackedTotal = comparedSubs === null ? null : Math.max(0, comparedSubs - (comparedTracked ?? 0))
+  const untrackedTotal = untrackedSum
   return {
     days,
     totals: { views: totalViews, visitors: totalVisitors, clicks: totalClicks, new_subs: totalSubs },
@@ -186,5 +216,8 @@ export function buildCreatorTable(input: {
       .sort((a, b) => (b.subs ?? 0) - (a.subs ?? 0)),
     untracked_subs: untrackedTotal,
     untracked_share: rate(untrackedTotal, comparedSubs),
+    untracked_share_read: rate(untrackedTotal, readSubs),
+    unread_subs: unreadSum,
+    unread_share: rate(unreadSum, comparedSubs),
   }
 }
